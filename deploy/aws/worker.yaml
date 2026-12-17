@@ -77,6 +77,8 @@ Resources:
           ReadonlyRootFilesystem: true
           Memory: 2048
           Environment:
+            - Name: AWS_DEFAULT_REGION
+              Value: !Ref AWS::Region
             - Name: ICE1_WAREHOUSE
               Value: !Ref Warehouse
             - Name: ICE1_SERVER_ID

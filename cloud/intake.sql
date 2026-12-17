@@ -82,6 +82,9 @@ BEGIN
             RAISE EXCEPTION 'inbox full' USING ERRCODE='P5001';
         END IF;
     END IF;
+    IF added>0 THEN
+        PERFORM pg_notify('ice1_ingest', g);
+    END IF;
     RETURN added;
 END;
 $$;

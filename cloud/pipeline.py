@@ -12,9 +12,10 @@ def group_delivery(journal, tables, pg, limit=1, timeout=10):
 
     def page(after, wait):
         while not (rows := journal.page(after)):
-            if not wait or time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if not wait or remaining <= 0:
                 break
-            time.sleep(0.1)
+            journal.wait(min(remaining, 1.0))
         return (
             "[" + ",".join(f"[{seq},{body}]" for seq, body in rows) + "]\n"
         ).encode()

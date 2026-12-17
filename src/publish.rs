@@ -11,7 +11,6 @@ use iceberg::{
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::{collections::HashMap, str::FromStr};
-use uuid::Uuid;
 
 #[derive(Debug)]
 pub struct ReusedId;
@@ -296,8 +295,7 @@ pub async fn stage(
 ) -> Result<Pending> {
     let meta = table.metadata();
     let io = table.file_io();
-    let uuid = Uuid::new_v4();
-    let id = (uuid.as_u128() as i64) & i64::MAX;
+    let (uuid, id) = crate::v3::new_snapshot_id(meta);
     let seq = meta.next_sequence_number();
     let prefix = format!("{}/metadata/{uuid}", meta.location());
     let mut manifests = vec![];

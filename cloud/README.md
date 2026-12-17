@@ -152,8 +152,11 @@ tables show ice1.snapshot complete and the source comparison passes. Intake appl
 at 20,000 pending fragments. The journal retains an identity for every receipt.
 Snapshots require a nonempty stream with a last marker. Integer and text leading keys allow file pruning using manifest bounds.
 Other leading key types still require a full scan. The selected physical files may contain at most 20,000 rows together.
-Only this worker’s unpartitioned, single-added-file manifest layout is supported. Prohibit other
+Only this worker’s unpartitioned data-manifest layout is supported. Prohibit other
 writers. Maintenance is offline. Take a restorable backup first.
+Run `compact --source <table>` to rewrite fragmented Parquet files and manifests
+into disjoint sorted key-range files in a single manifest while preserving Iceberg v3
+row IDs and sequence numbers.
 Run compact-journal only when all participants are stopped and a full
 restore to the current cut is possible. It replaces payloads older than
 30 days strictly below the lowest published cursor with a canonical digest,

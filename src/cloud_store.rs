@@ -30,12 +30,14 @@ impl Store {
             .next()
             .unwrap()
             .to_owned();
-        let mut config = aws_config::defaults(aws_config::BehaviorVersion::latest()).region(
-            aws_config::Region::new(
-                env::var("AWS_REGION").or_else(|_| env::var("AWS_DEFAULT_REGION"))?,
-            ),
-        );
-        let local = env::var("ICE1_S3_ENDPOINT").ok();
+        let region = env::var("AWS_REGION")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| env::var("AWS_DEFAULT_REGION").ok().filter(|s| !s.is_empty()))
+            .context("missing AWS_REGION or AWS_DEFAULT_REGION")?;
+        let mut config = aws_config::defaults(aws_config::BehaviorVersion::latest())
+            .region(aws_config::Region::new(region));
+        let local = env::var("ICE1_S3_ENDPOINT").ok().filter(|s| !s.is_empty());
         if let Some(url) = &local {
             let port = url
                 .strip_prefix("http://127.0.0.1:")
@@ -52,7 +54,7 @@ impl Store {
                 .force_path_style(local.is_some())
                 .build(),
         );
-        let catalog = if let Ok(uri) = env::var("ICE1_SQL_URI") {
+        let catalog = if let Some(uri) = env::var("ICE1_SQL_URI").ok().filter(|s| !s.is_empty()) {
             ensure!(local.is_some(), "SQL catalog requires local S3");
             Catalog::Sql(
                 sqlx::postgres::PgPoolOptions::new()

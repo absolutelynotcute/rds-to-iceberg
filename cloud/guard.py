@@ -67,7 +67,7 @@ class Guard:
                         slot
                         and slot[0] in ("reserved", "extended")
                         and slot[1] is not None
-                        and slot[2] >= last["lsn"],
+                        and (last.get("lsn") is None or slot[2] >= last["lsn"]),
                         "slot unavailable or writer behind received position",
                     )
                     return {"retained_wal_bytes": int(slot[1])}

@@ -5,6 +5,17 @@ use iceberg::{
     spec::{FormatVersion, ManifestFile, ManifestListWriter, Snapshot, Summary, TableMetadata},
 };
 use std::time::{SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
+
+pub fn new_snapshot_id(meta: &TableMetadata) -> (Uuid, i64) {
+    loop {
+        let uuid = Uuid::new_v4();
+        let id = (uuid.as_u128() as i64) & i64::MAX;
+        if id > 0 && meta.snapshot_by_id(id).is_none() {
+            return (uuid, id);
+        }
+    }
+}
 
 pub async fn snapshot(
     meta: &TableMetadata,

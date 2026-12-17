@@ -24,6 +24,11 @@ struct Frontier {
 
 pub type Page = Vec<(u64, Value)>;
 
+fn pg_id(id: &str) -> Result<(u64, u64)> {
+    let (xid, lsn) = id.split_once(':').context("missing LSN")?;
+    Ok((xid.parse::<u64>()?, lsn.parse::<u64>()?))
+}
+
 impl Plan {
     pub fn assemble(&self, mut page: impl FnMut(u64, bool) -> Result<Page>) -> Result<Value> {
         let low = self
@@ -52,6 +57,7 @@ impl Plan {
         let snapshot = low.sequence == 0 || low.partial;
         let mut cursor = low.cursor;
         let mut tx: Option<String> = None;
+        let mut last_lsn: Option<u64> = None;
         let mut events = Vec::new();
         let mut parts = Vec::new();
         let (mut size, mut total, mut rows) = (0, 0, 0);
@@ -70,26 +76,33 @@ impl Plan {
                 match msg["status"].as_str() {
                     Some("BEGIN") => {
                         ensure!(!snapshot && tx.is_none() && events.is_empty());
-                        tx = Some(
-                            msg["id"]
-                                .as_str()
-                                .filter(|s| !s.is_empty())
-                                .context("missing transaction")?
-                                .into(),
-                        );
+                        let id = msg["id"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .context("missing transaction")?;
+                        if self.pg {
+                            last_lsn = Some(pg_id(id)?.1);
+                        }
+                        tx = Some(id.into());
                         continue;
                     }
                     Some("END") => {
                         let id = tx.as_deref().context("END without BEGIN")?;
                         let end = msg["id"].as_str().context("missing END id")?;
                         ensure!(msg["event_count"].as_u64() == Some(events.len() as u64));
-                        ensure!(if self.pg {
-                            id.split(':').next() == end.split(':').next()
+                        if self.pg {
+                            let (xid, _) = pg_id(id)?;
+                            let (end_xid, end_lsn) = pg_id(end)?;
+                            ensure!(
+                                end_xid == xid && last_lsn.is_some_and(|prev| end_lsn >= prev),
+                                "invalid PostgreSQL END boundary"
+                            );
                         } else {
-                            id == end
-                        });
+                            ensure!(id == end);
+                        }
                         if events.is_empty() {
                             tx = None;
+                            last_lsn = None;
                             size = 0;
                             continue;
                         }
@@ -139,14 +152,14 @@ impl Plan {
                                     && row["total_order"].as_u64() == Some(events.len() as u64 + 1)
                             );
                             if self.pg {
-                                let (xid, start) = id.split_once(':').context("missing LSN")?;
-                                let xid = xid.parse::<u64>()?;
+                                let (xid, _) = pg_id(id)?;
                                 let lsn = src["lsn"].as_u64().context("missing row LSN")?;
                                 ensure!(
                                     src["txId"].as_u64() == Some(xid)
-                                        && lsn >= start.parse::<u64>()?
+                                        && last_lsn.is_some_and(|prev| lsn >= prev)
                                         && row["id"] == format!("{xid}:{lsn}")
                                 );
+                                last_lsn = Some(lsn);
                             } else {
                                 ensure!(row["id"] == id)
                             }
@@ -170,6 +183,7 @@ impl Plan {
                 part["events"] = Value::Array(std::mem::take(&mut events));
                 parts.push(part);
                 committed = cursor;
+                last_lsn = None;
                 size = 0;
                 if snapshot || parts.len() == limit {
                     break 'pages;
@@ -268,8 +282,13 @@ mod tests {
             bad[1]["source"][key] = json!(value);
             assert!(run(&p, bad).is_err());
         }
-        let mut bad = rows;
+        let mut bad = rows.clone();
         bad[1]["transaction"]["total_order"] = json!(2);
         assert!(run(&p, bad).is_err());
+        for bad_end in ["5", "5:10", "6:12"] {
+            let mut bad = rows.clone();
+            bad[2]["id"] = json!(bad_end);
+            assert!(run(&p, bad).is_err());
+        }
     }
 }

@@ -1,9 +1,19 @@
 """Single serial Debezium stream per generation. PostgreSQL persists receipt order."""
 
 import json
+import select
+import time
+import weakref
 from pathlib import Path
 
 from sqlalchemy import text
+
+
+def _close_listener(raw):
+    try:
+        raw.close()
+    except Exception:
+        pass
 
 
 class Journal:
@@ -13,6 +23,8 @@ class Journal:
         self.published = 0
         self._page = []
         self._page_start = 0
+        self._listener = None
+        self._listener_finalizer = None
         self.engine = engine
         self.generation = generation
         with engine.begin() as db:
@@ -123,24 +135,24 @@ class Journal:
                 params,
             ).first():
                 raise ValueError("retired maintenance owner")
-            records = db.execute(
-                text("""SELECT seq,body,encode(sha256(convert_to((body - ARRAY['ts_ms','ts_us','ts_ns'])::text,'UTF8')),'hex') FROM ice1_fragments
-                WHERE generation=:g AND seq<:n AND received<now()-make_interval(days=>:age)
-                AND NOT (body ? '_ice1_digest') ORDER BY seq LIMIT 128 FOR UPDATE"""),
-                params,
-            ).all()
-            for seq, body, sql_digest in records:
-                receipt = {"_ice1_digest": sql_digest}
-                for field in ("source", "event_count"):
-                    if field in body:
-                        receipt[field] = body[field]
-                db.execute(
-                    text(
-                        "UPDATE ice1_fragments SET body=CAST(:body AS JSONB) WHERE generation=:g AND seq=:seq"
-                    ),
-                    dict(params, seq=seq, body=json.dumps(receipt)),
+            result = db.execute(
+                text("""WITH target AS (
+                    SELECT seq, body FROM ice1_fragments
+                    WHERE generation=:g AND seq<:n AND received<now()-make_interval(days=>:age)
+                    AND NOT (body ? '_ice1_digest') ORDER BY seq LIMIT 512 FOR UPDATE
                 )
-            return len(records)
+                UPDATE ice1_fragments f
+                SET body = jsonb_build_object(
+                        '_ice1_digest',
+                        encode(sha256(convert_to((t.body - ARRAY['ts_ms','ts_us','ts_ns'])::text,'UTF8')),'hex')
+                    )
+                    || CASE WHEN t.body ? 'source' THEN jsonb_build_object('source', t.body->'source') ELSE '{}'::jsonb END
+                    || CASE WHEN t.body ? 'event_count' THEN jsonb_build_object('event_count', t.body->'event_count') ELSE '{}'::jsonb END
+                FROM target t
+                WHERE f.generation=:g AND f.seq=t.seq"""),
+                params,
+            )
+            return result.rowcount
 
     def lag(self):
         with self.engine.connect() as db:
@@ -185,8 +197,45 @@ class Journal:
         with self.engine.connect() as db:
             self._page = db.execute(
                 text("""SELECT seq, body::text FROM ice1_fragments
-                WHERE generation=:g AND seq>:n ORDER BY seq LIMIT 32"""),
+                WHERE generation=:g AND seq>:n ORDER BY seq LIMIT 512"""),
                 {"g": self.generation, "n": cursor},
             ).all()
         self._page_start = cursor
         return self._page
+
+    def wait(self, timeout):
+        """Wait for PostgreSQL LISTEN/NOTIFY wakeup up to timeout seconds."""
+        if timeout <= 0:
+            return
+        try:
+            if self._listener is None:
+                raw = self.engine.raw_connection()
+                raw.detach()
+                raw.autocommit = True
+                with raw.cursor() as cur:
+                    cur.execute("LISTEN ice1_ingest")
+                self._listener = raw
+                self._listener_finalizer = weakref.finalize(self, _close_listener, raw)
+                # Re-check journal immediately after LISTEN is active to avoid missed wakeups.
+                return
+            conn = self._listener.driver_connection
+            deadline = time.monotonic() + timeout
+            while True:
+                conn.poll()
+                if conn.notifies:
+                    matched = any(n.payload == self.generation for n in conn.notifies)
+                    conn.notifies.clear()
+                    if matched:
+                        return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                ready, _, _ = select.select([conn], [], [], remaining)
+                if not ready:
+                    return
+        except Exception:
+            if self._listener_finalizer is not None:
+                self._listener_finalizer()
+                self._listener_finalizer = None
+            self._listener = None
+            time.sleep(min(timeout, 0.1))

@@ -120,7 +120,9 @@ impl Column {
             }
             "utc" => Cell::Long(timestamp(string()?)?),
             "uint64" => {
-                let n = decimal(string()?, 20, 0)?;
+                let s = string()?;
+                ensure!(!s.starts_with('-'), "unsigned overflow");
+                let n = decimal(s, 20, 0)?;
                 ensure!(u64::try_from(n).is_ok(), "unsigned overflow");
                 Cell::Decimal(n)
             }
@@ -162,6 +164,7 @@ fn cell(array: &dyn Array, i: usize) -> Result<Cell> {
 }
 
 type Key = Vec<Cell>;
+pub type Bounds = (i32, Datum, Datum);
 struct Row {
     values: Vec<Cell>,
     rid: Option<i64>,
@@ -290,11 +293,12 @@ impl Rows {
             return true;
         };
         use iceberg::spec::PrimitiveLiteral;
-        let (a, b) = match (lo.literal(), hi.literal()) {
-            (PrimitiveLiteral::Long(a), PrimitiveLiteral::Long(b)) => {
+        let head_spec = self.cols[self.keys[0]].spec.as_str();
+        let (a, b) = match (head_spec, lo.literal(), hi.literal()) {
+            ("int", PrimitiveLiteral::Long(a), PrimitiveLiteral::Long(b)) => {
                 (Cell::Long(*a), Cell::Long(*b))
             }
-            (PrimitiveLiteral::String(a), PrimitiveLiteral::String(b)) => {
+            ("text" | "json", PrimitiveLiteral::String(a), PrimitiveLiteral::String(b)) => {
                 (Cell::Text(a.clone()), Cell::Text(b.clone()))
             }
             _ => return true,
@@ -390,31 +394,50 @@ impl Rows {
         Ok(())
     }
 
-    pub fn bounds(&self) -> Option<(i32, Datum, Datum)> {
-        fn datum(k: &Key) -> Option<Datum> {
-            match &k[0] {
-                Cell::Long(n) => Some(Datum::long(*n)),
-                Cell::Text(s) => Some(Datum::string(s)),
-                _ => None,
-            }
-        }
-        Some((
-            self.head_id,
-            datum(self.live.first_key_value()?.0)?,
-            datum(self.live.last_key_value()?.0)?,
-        ))
+    pub fn bounds(&self) -> Option<Bounds> {
+        self.range_bounds(self.live.first_key_value()?.0, self.live.last_key_value()?.0)
+    }
+
+    fn range_bounds(&self, first: &Key, last: &Key) -> Option<Bounds> {
+        let head_spec = self.cols[self.keys[0]].spec.as_str();
+        let datum = |k: &Key| match (head_spec, &k[0]) {
+            ("int", Cell::Long(n)) => Some(Datum::long(*n)),
+            ("text" | "json", Cell::Text(s)) => Some(Datum::string(s)),
+            _ => None,
+        };
+        Some((self.head_id, datum(first)?, datum(last)?))
     }
 
     pub fn batch(&self) -> Result<Option<RecordBatch>> {
         if self.live.is_empty() {
             return Ok(None);
         }
+        let rows: Vec<&Row> = self.live.values().collect();
+        Ok(Some(self.build_batch(&rows)?))
+    }
+
+    pub fn batches(&self, max_rows: usize) -> Result<Vec<(RecordBatch, Option<Bounds>)>> {
+        if self.live.is_empty() {
+            return Ok(vec![]);
+        }
+        let chunk_size = max_rows.max(1);
+        let entries: Vec<(&Key, &Row)> = self.live.iter().collect();
+        let mut out = Vec::new();
+        for chunk in entries.chunks(chunk_size) {
+            let rows: Vec<&Row> = chunk.iter().map(|(_, r)| *r).collect();
+            let bounds = self.range_bounds(chunk.first().unwrap().0, chunk.last().unwrap().0);
+            out.push((self.build_batch(&rows)?, bounds));
+        }
+        Ok(out)
+    }
+
+    fn build_batch(&self, rows: &[&Row]) -> Result<RecordBatch> {
         let mut fields = self.schema.fields().to_vec();
         let mut arrays: Vec<ArrayRef> = vec![];
         for (i, c) in self.cols.iter().enumerate() {
             macro_rules! col {
                 ($variant:ident,$var:ident,$value:expr,$type:ty) => {{
-                    let iter = self.live.values().map(|row| match &row.values[i] {
+                    let iter = rows.iter().map(|row| match &row.values[i] {
                         Cell::Null => Ok(None),
                         Cell::$variant($var) => Ok(Some($value)),
                         _ => bail!("incompatible column value"),
@@ -444,15 +467,11 @@ impl Rows {
                     .with_metadata(HashMap::from([("PARQUET:field_id".into(), id.into())])),
             ));
             arrays.push(Arc::new(Int64Array::from_iter(
-                self.live
-                    .values()
+                rows.iter()
                     .map(|row| if name == RID { row.rid } else { row.seq }),
             )));
         }
-        Ok(Some(RecordBatch::try_new(
-            Arc::new(Schema::new(fields)),
-            arrays,
-        )?))
+        Ok(RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays)?)
     }
 }
 
@@ -487,5 +506,17 @@ mod tests {
         ] {
             assert!(timestamp(invalid).is_err());
         }
+    }
+
+    #[test]
+    fn uint64_rejects_negative_zero() {
+        let col = Column {
+            name: "id".into(),
+            spec: "uint64".into(),
+            kind: DataType::Decimal128(20, 0),
+        };
+        assert!(col.parse(&serde_json::json!("-0")).is_err());
+        assert!(col.parse(&serde_json::json!("-1")).is_err());
+        assert_eq!(col.parse(&serde_json::json!("0")).unwrap(), Cell::Decimal(0));
     }
 }

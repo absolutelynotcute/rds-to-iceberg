@@ -53,7 +53,7 @@ public final class IceCapture {
             if (key.startsWith(prefix)) source.setProperty(key.substring(prefix.length()), input.getProperty(key));
         }
         source.putIfAbsent("name", "ice1");
-        source.setProperty("value.converter.schemas.enable", "true");
+        source.setProperty("value.converter.schemas.enable", "false");
         source.setProperty("record.processing.order", "ORDERED");
         var mapper = new ObjectMapper().enable(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
         try (Connection db = openJournal(source)) {
@@ -77,8 +77,9 @@ public final class IceCapture {
                                 if (size > 1000000) throw new IOException("Oversized delivery");
                                 if (bytes + size > 4194304) break;
                                 bytes += size;
-                                var payload = mapper.readTree(value).required("payload");
-                                if (!payload.isObject()) throw new IOException("Invalid payload");
+                                var node = mapper.readTree(value);
+                                var payload = node.has("payload") && node.has("schema") ? node.get("payload") : node;
+                                if (payload == null || !payload.isObject()) throw new IOException("Invalid payload");
                                 chunk.add(payload);
                                 i++;
                             }

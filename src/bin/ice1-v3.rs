@@ -22,7 +22,6 @@ use std::{
     collections::{HashMap, VecDeque},
     io::{BufRead, Write},
 };
-use uuid::Uuid;
 
 #[derive(Deserialize)]
 struct Request {
@@ -34,6 +33,10 @@ struct Request {
     #[serde(default)]
     expire: Vec<i64>,
     events: Option<Vec<Value>>,
+    #[serde(default)]
+    compact: bool,
+    #[serde(default)]
+    target_rows: Option<usize>,
 }
 
 // Object paths are unique for every write and never reused.
@@ -136,6 +139,34 @@ struct Prepared {
     metadata: TableMetadata,
     files: Vec<(String, Bytes)>,
 }
+
+fn with_first_row_id(df: &DataFile, first_row_id: i64) -> Result<DataFile> {
+    if df.first_row_id() == Some(first_row_id) {
+        return Ok(df.clone());
+    }
+    let mut builder = DataFileBuilder::default();
+    builder
+        .content(df.content_type())
+        .file_path(df.file_path().to_owned())
+        .file_format(df.file_format())
+        .partition(df.partition().clone())
+        .record_count(df.record_count())
+        .file_size_in_bytes(df.file_size_in_bytes())
+        .column_sizes(df.column_sizes().clone())
+        .value_counts(df.value_counts().clone())
+        .null_value_counts(df.null_value_counts().clone())
+        .nan_value_counts(df.nan_value_counts().clone())
+        .lower_bounds(df.lower_bounds().clone())
+        .upper_bounds(df.upper_bounds().clone())
+        .key_metadata(df.key_metadata().map(|k| k.to_vec()))
+        .split_offsets(df.split_offsets().map(|s| s.to_vec()))
+        .equality_ids(df.equality_ids())
+        .first_row_id(Some(first_row_id));
+    if let Some(id) = df.sort_order_id() {
+        builder.sort_order_id(id);
+    }
+    Ok(builder.build()?)
+}
 async fn prepare(req: Request, input: &Store, cache: &mut Cache) -> Result<Prepared> {
     let prior = req.metadata.as_ref().map(|_| req.location.clone());
     let io = FileIO::new_with_memory();
@@ -158,13 +189,19 @@ async fn prepare(req: Request, input: &Store, cache: &mut Cache) -> Result<Prepa
         }
         // An unchanged participant needs a new receipt, but can pin its
         // existing snapshot. Empty first publications still need a snapshot.
-        if let Some(events) = req
-            .events
-            .filter(|events| !events.is_empty() || meta.current_snapshot().is_none())
-        {
+        let compact = req.compact;
+        if let Some(events) = if compact {
+            ensure!(
+                req.events.as_ref().is_none_or(Vec::is_empty),
+                "compact cannot be combined with events"
+            );
+            meta.current_snapshot().map(|_| Vec::new())
+        } else {
+            req.events
+                .filter(|events| !events.is_empty() || meta.current_snapshot().is_none())
+        } {
             let mut rows = Rows::new(&meta, &events)?;
-            let uuid = Uuid::new_v4();
-            let id = (uuid.as_u128() as i64) & i64::MAX;
+            let (uuid, id) = v3::new_snapshot_id(&meta);
             let prefix = format!("{}/metadata/{uuid}", meta.location());
             let list = format!("{prefix}-list.avro");
             let path = format!("{prefix}.avro");
@@ -179,6 +216,7 @@ async fn prepare(req: Request, input: &Store, cache: &mut Cache) -> Result<Prepa
             let mut deleted = 0;
             let mut count = 0;
             let mut retained = 0;
+            let mut existing_rows = 0u64;
             if let Some(head) = meta.current_snapshot() {
                 let list_bytes = cache
                     .fetch(input, meta.location(), head.manifest_list())
@@ -189,29 +227,60 @@ async fn prepare(req: Request, input: &Store, cache: &mut Cache) -> Result<Prepa
                     if !m.has_added_files() && !m.has_existing_files() {
                         continue;
                     }
-                    ensure!(
-                        m.added_files_count == Some(1) && !m.has_existing_files(),
-                        "unexpected manifest layout"
-                    );
-                    if !events.is_empty() {
-                        let raw = cache
-                            .fetch(input, meta.location(), &m.manifest_path)
-                            .await?;
-                        let source = FileIO::new_with_memory();
-                        source.new_output(&m.manifest_path)?.write(raw).await?;
-                        let manifest = m.load_manifest(&source).await?;
-                        let mut entries = manifest.entries().iter().filter(|e| e.is_alive());
-                        let e = entries.next().context("missing live entry")?;
+                    if !compact && events.is_empty() {
+                        retained += m.added_rows_count.unwrap_or(0)
+                            + m.existing_rows_count.unwrap_or(0);
+                        manifests.push(m);
+                        continue;
+                    }
+                    let raw = cache
+                        .fetch(input, meta.location(), &m.manifest_path)
+                        .await?;
+                    let source = FileIO::new_with_memory();
+                    source.new_output(&m.manifest_path)?.write(raw).await?;
+                    let manifest = m.load_manifest(&source).await?;
+                    let mut live_entries = Vec::new();
+                    let mut added_offset = 0u64;
+                    let mut manifest_rows = 0u64;
+                    let mut any_touched = false;
+                    for e in manifest.entries() {
+                        if !e.is_alive() {
+                            continue;
+                        }
                         ensure!(
-                            entries.next().is_none() && e.content_type() == DataContentType::Data,
+                            e.content_type() == DataContentType::Data,
                             "unexpected file layout"
                         );
-                        if rows.needs_file(&e.data_file) {
-                            let seq = e.sequence_number.context("missing sequence")?;
-                            let first = match e.data_file.first_row_id() {
-                                Some(id) => u64::try_from(id)?,
-                                None => m.first_row_id.context("missing row ID")?,
-                            };
+                        let first = match e.data_file.first_row_id() {
+                            Some(id) => u64::try_from(id)?,
+                            None => {
+                                ensure!(
+                                    e.status == ManifestStatus::Added,
+                                    "existing entry missing first_row_id"
+                                );
+                                let base = m.first_row_id.context("missing row ID")?;
+                                let id = base
+                                    .checked_add(added_offset)
+                                    .context("row ID overflow")?;
+                                added_offset = added_offset
+                                    .checked_add(e.record_count())
+                                    .context("row ID overflow")?;
+                                id
+                            }
+                        };
+                        let touched = compact || rows.needs_file(&e.data_file);
+                        any_touched |= touched;
+                        manifest_rows += e.record_count();
+                        live_entries.push((e.clone(), first, touched));
+                    }
+                    if !any_touched {
+                        retained += manifest_rows;
+                        manifests.push(m);
+                        continue;
+                    }
+                    for (e, first, touched) in live_entries {
+                        let seq = e.sequence_number.context("missing sequence")?;
+                        if touched {
                             let raw = cache.fetch(input, meta.location(), e.file_path()).await?;
                             ensure!(
                                 raw.len() as u64 == e.file_size_in_bytes(),
@@ -224,16 +293,30 @@ async fn prepare(req: Request, input: &Store, cache: &mut Cache) -> Result<Prepa
                                 seq,
                                 e.file_sequence_number,
                             )?;
-                            continue;
+                        } else {
+                            let df = with_first_row_id(&e.data_file, i64::try_from(first)?)?;
+                            let snap_id = e
+                                .snapshot_id
+                                .unwrap_or(m.added_snapshot_id);
+                            writer.add_existing_file(df, snap_id, seq, e.file_sequence_number)?;
+                            retained += e.record_count();
+                            existing_rows += e.record_count();
                         }
                     }
-                    retained += m.added_rows_count.context("missing row count")?;
-                    manifests.push(m);
                 }
             }
             rows.apply()?;
-            if let Some(batch) = rows.batch()? {
-                let path = format!("{}/data/{uuid}.parquet", meta.location());
+            let outputs = if compact {
+                rows.batches(req.target_rows.unwrap_or(4096))?
+            } else {
+                match rows.batch()? {
+                    Some(batch) => vec![(batch, rows.bounds())],
+                    None => vec![],
+                }
+            };
+            for (batch, bounds) in outputs {
+                let file_uuid = uuid::Uuid::new_v4();
+                let data_path = format!("{}/data/{file_uuid}.parquet", meta.location());
                 let mut parquet = Vec::new();
                 let props = parquet::file::properties::WriterProperties::builder()
                     .set_compression(parquet::basic::Compression::ZSTD(Default::default()))
@@ -243,27 +326,30 @@ async fn prepare(req: Request, input: &Store, cache: &mut Cache) -> Result<Prepa
                     batch.schema(),
                     Some(props),
                 )?;
-                count = batch.num_rows() as u64;
+                let n = batch.num_rows() as u64;
+                count += n;
                 out.write(&batch)?;
                 out.close()?;
                 let mut data = DataFileBuilder::default();
                 data.content(DataContentType::Data)
-                    .file_path(path.clone())
+                    .file_path(data_path.clone())
                     .file_format(DataFileFormat::Parquet)
-                    .record_count(count)
+                    .record_count(n)
                     .file_size_in_bytes(parquet.len() as u64);
-                if let Some((k, min, max)) = rows.bounds() {
+                if let Some((k, min, max)) = bounds {
                     data.lower_bounds(HashMap::from([(k, min)]));
                     data.upper_bounds(HashMap::from([(k, max)]));
                 }
                 writer.add_file(data.build()?, meta.next_sequence_number())?;
-                files.push((path, parquet.into()));
+                files.push((data_path, parquet.into()));
             }
-            if count + deleted > 0 {
+            if count + deleted + existing_rows > 0 {
                 manifests.push(writer.write_manifest_file().await?);
                 files.push((path.clone(), io.new_input(path)?.read().await?));
             }
-            let operation = if deleted == 0 {
+            let operation = if compact {
+                Operation::Replace
+            } else if deleted == 0 {
                 Operation::Append
             } else if count == 0 {
                 Operation::Delete
@@ -278,8 +364,16 @@ async fn prepare(req: Request, input: &Store, cache: &mut Cache) -> Result<Prepa
                     ("total-records".into(), (retained + count).to_string()),
                 ]),
             };
-            let snap =
-                v3::snapshot(&meta, &io, list.clone(), id, manifests, count, summary).await?;
+            let snap = v3::snapshot(
+                &meta,
+                &io,
+                list.clone(),
+                id,
+                manifests,
+                count + existing_rows,
+                summary,
+            )
+            .await?;
             files.push((list.clone(), io.new_input(list)?.read().await?));
             builder = builder.set_branch_snapshot(snap, "main")?;
         }

@@ -151,21 +151,45 @@ def add_column(table, generation, owner, column, spec):
     """Stopped writer, drained journal, new nullable column with NULL default."""
     import re
 
+    from pyiceberg.schema import Schema
+    from pyiceberg.types import NestedField
+
     require_owner(table, generation, owner)
     fields = json.loads(table.properties["ice1.fields"])
     if not re.fullmatch("[a-z][a-z0-9_]*", column) or column in fields:
         raise ValueError("expected a fresh column name")
     fields[column] = spec
-    schema(fields, json.loads(table.properties["ice1.keys"]))
-    from pyiceberg.schema import assign_fresh_schema_ids
-
     arrow = schema(fields, json.loads(table.properties["ice1.keys"]))
-    new = assign_fresh_schema_ids(table.catalog._convert_schema_if_needed(arrow))
+    converted = table.catalog._convert_schema_if_needed(arrow)
+    added = converted.find_field(column)
+    current = table.schema()
+    next_id = max(table.metadata.last_column_id, current.highest_field_id) + 1
+    new = Schema(
+        *current.fields,
+        NestedField(
+            field_id=next_id,
+            name=column,
+            field_type=added.field_type,
+            required=False,
+        ),
+        identifier_field_ids=list(current.identifier_field_ids),
+    )
     v3.commit(
         table,
         {"ice1.fields": json.dumps(fields)},
         schema=new.model_dump(mode="json", by_alias=True),
     )
+
+
+def compact(table, generation, owner, target_rows=4096):
+    """Offline rewrite into disjoint key-range files in a single manifest, preserving v3 lineage."""
+    require_owner(table, generation, owner)
+    if type(target_rows) is not int or target_rows < 1:
+        raise ValueError("expected positive target_rows")
+    if table.current_snapshot() is None:
+        return False
+    v3.commit(table, {}, compact=True, target_rows=target_rows)
+    return True
 
 
 def expire_metadata(table, generation, owner, keep, older_than_ms):
@@ -174,6 +198,9 @@ def expire_metadata(table, generation, owner, keep, older_than_ms):
     if keep < 2 or older_than_ms < 0:
         raise ValueError("retain at least two snapshots")
     retained = {ref.snapshot_id for ref in table.metadata.refs.values()}
+    previous = json.loads(table.properties.get("ice1.previous", "{}"))
+    if previous.get("snapshot_id") is not None:
+        retained.add(previous["snapshot_id"])
     history = sorted(
         table.metadata.snapshots, key=lambda snapshot: snapshot.sequence_number
     )

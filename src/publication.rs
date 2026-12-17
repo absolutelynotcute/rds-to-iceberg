@@ -80,8 +80,13 @@ impl Group {
                 .parse::<u64>()?;
             if current == seq {
                 // The canonical digest covers every event, including other participants.
+                let expected = if standalone {
+                    props.get("ice1.digest")
+                } else {
+                    props.get("ice1.group")
+                };
                 ensure!(
-                    props.get("ice1.group") == Some(&self.digest)
+                    expected == Some(&self.digest)
                         && props.get("ice1.participant") == Some(&t.source)
                         && props.get("ice1.cursor") == Some(&cursor.to_string()),
                     "conflicting delivery"
@@ -141,6 +146,8 @@ impl Group {
                 schema: None,
                 expire: vec![],
                 events: routes.remove(&t.source),
+                compact: false,
+                target_rows: None,
             });
         }
         Ok(requests)
@@ -180,5 +187,68 @@ impl Group {
             ensure!(ack == "ok\n", "lost coordinator");
         }
         Ok(json!({"done":true,"reads":cache.reads,"parquet_reads":cache.parquet_reads}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iceberg::TableCreation;
+    use iceberg::spec::{FormatVersion, NestedField, PrimitiveType, Schema, TableMetadataBuilder, Type};
+
+    fn standalone_group(digest: &str, stored_digest: &str) -> Group {
+        let schema = Schema::builder()
+            .with_fields(vec![
+                NestedField::required(1, "id", Type::Primitive(PrimitiveType::Long)).into(),
+            ])
+            .build()
+            .unwrap();
+        let meta = TableMetadataBuilder::from_table_creation(
+            TableCreation::builder()
+                .name("orders".into())
+                .format_version(FormatVersion::V3)
+                .location("s3://bucket/tables/orders".into())
+                .schema(schema)
+                .properties(HashMap::from([
+                    ("ice1.owner".into(), "writer_1".into()),
+                    ("ice1.generation".into(), "gen_1".into()),
+                    ("ice1.sequence".into(), "1".into()),
+                    ("ice1.group".into(), String::new()),
+                    ("ice1.digest".into(), stored_digest.into()),
+                    ("ice1.participant".into(), String::new()),
+                    ("ice1.cursor".into(), "1".into()),
+                ]))
+                .build(),
+        )
+        .unwrap()
+        .build()
+        .unwrap()
+        .metadata;
+        Group {
+            owner: "writer_1".into(),
+            digest: digest.into(),
+            batch: Batch {
+                generation: "gen_1".into(),
+                sequence: 1,
+                cursor: Some(1),
+                snapshot: None,
+                transactions: vec![],
+                events: vec![json!({"op": "r", "after": {"id": 1}})],
+            },
+            targets: vec![Target {
+                source: String::new(),
+                table: ["cdc".into(), "orders".into()],
+                location: "s3://bucket/tables/orders/metadata/00001-test.metadata.json".into(),
+                metadata: meta,
+            }],
+        }
+    }
+
+    #[test]
+    fn standalone_replay_verifies_digest() {
+        let digest = "a".repeat(64);
+        let other = "b".repeat(64);
+        assert!(standalone_group(&digest, &digest).plan().unwrap().is_empty());
+        assert!(standalone_group(&digest, &other).plan().is_err());
     }
 }

@@ -76,6 +76,7 @@ def run():
             dict(changed, note="__debezium_unavailable_value"),
             {"id": "0"},
             dict(changed, id=str(2**64)),
+            dict(changed, id="-0"),
             dict(changed, amount="123.45678"),
             dict(changed, instant="2026-01-01T00:00:00"),
             dict(changed, payload="NaN"),

@@ -24,6 +24,7 @@ def run():
             "status",
             "takeover",
             "add-column",
+            "compact",
             "expire-metadata",
             "reclaim",
             "compact-journal",
@@ -33,11 +34,14 @@ def run():
     parser.add_argument("--add", nargs=3, metavar=("SOURCE", "COLUMN", "TYPE"))
     parser.add_argument("--source")
     parser.add_argument("--apply-plan")
+    parser.add_argument("--target-rows", type=int, default=4096)
     args = parser.parse_args()
-    if args.command == "reclaim" and not args.source:
-        parser.error("reclaim requires --source")
-    if args.command != "reclaim" and (args.source or args.apply_plan):
-        parser.error("--source and --apply-plan are only valid with reclaim")
+    if args.command in ("reclaim", "compact") and not args.source:
+        parser.error(f"{args.command} requires --source")
+    if args.command not in ("reclaim", "compact") and args.source:
+        parser.error("--source is only valid with reclaim or compact")
+    if args.command != "reclaim" and args.apply_plan:
+        parser.error("--apply-plan is only valid with reclaim")
     routes = json.loads(os.environ["ICE1_ROUTES"])
     if (
         not isinstance(routes, dict)
@@ -114,11 +118,27 @@ def run():
         if not args.add:
             parser.error("expected --add SOURCE COLUMN TYPE")
         source, column, spec = args.add
+        if source not in routes:
+            parser.error("unknown source")
+        publisher.laggard(tables, generation, owner)
+        if len({t.properties["ice1.sequence"] for t in tables.values()}) != 1:
+            parser.error("finish pending group before maintenance")
         publisher.add_column(tables[source], generation, owner, column, spec)
+        return
+    if args.command == "compact":
+        if args.source not in routes:
+            parser.error("unknown source")
+        publisher.laggard(tables, generation, owner)
+        if len({t.properties["ice1.sequence"] for t in tables.values()}) != 1:
+            parser.error("finish pending group before maintenance")
+        compacted = publisher.compact(
+            tables[args.source], generation, owner, target_rows=args.target_rows
+        )
+        print(json.dumps({"source": args.source, "compacted": compacted}))
         return
     if args.command == "compact-journal":
         table = publisher.laggard(tables, generation, owner)
-        frontier = int(table.properties["ice1.cursor"])
+        frontier = int(table.properties.get("ice1.cursor", 0))
         count = 0
         while changed := journal.compact(frontier):
             count += changed
@@ -158,14 +178,8 @@ def run():
             if table.properties["ice1.owner"] != args.successor:
                 publisher.takeover(table, generation, owner, args.successor)
         return
-    publisher.laggard(tables, generation, owner)
-    journal.advance(
-        int(
-            publisher.laggard(tables, generation, owner).properties.get(
-                "ice1.cursor", 0
-            )
-        )
-    )
+    table = publisher.laggard(tables, generation, owner)
+    journal.advance(int(table.properties.get("ice1.cursor", 0)))
     guard = None
     if not os.getenv("ICE1_SQL_URI") or os.getenv("ICE1_SOURCE_URI"):
         guard = Guard(
