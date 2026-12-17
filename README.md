@@ -8,7 +8,7 @@ The worker takes an initial copy of a table, then follows the MySQL binlog or Po
 
 [Run locally](#run-the-pipeline-locally) · [Explore the architecture](cloud/README.md) · [AWS test results](AWS_TEST_RESULTS.md) · [Production checklist](PRODUCTION_READINESS.md)
 
-> **Experimental.** Start with a fresh destination and a small, keyed workload. Both engines passed [1,000 local writer interruptions each](PRODUCTION_READINESS.md). Managed failover and long-running recovery still need validation.
+**Validation** · [28/28 source-to-Iceberg comparisons matched on AWS](AWS_TEST_RESULTS.md) · [1,000/1,000 local writer recoveries passed per engine](PRODUCTION_READINESS.md)
 
 ## Tested on AWS
 
@@ -22,6 +22,8 @@ In a [managed test in Oregon](AWS_TEST_RESULTS.md), four clients committed 12 tr
 We checked the format version in S3 for all four tables. The same burst took about 47 seconds per engine in the previous implementation. This is a small recovery and correctness test. Use your own workload to estimate latency at scale.
 
 ## Running continuously on AWS
+
+Start with a fresh destination and a small, keyed workload. Review the [production checklist](PRODUCTION_READINESS.md) before scaling up. Managed failover and long-running recovery still need validation.
 
 For a managed container deployment, the [ECS Fargate template](deploy/aws/worker.yaml) pairs Debezium and the writer in one private task per source. Keep the PostgreSQL journal, connector offsets and MySQL schema history outside the task so a replacement can resume while the source logs are still available. The [deployment guide](deploy/aws/README.md) covers networking, roles and initialization.
 
