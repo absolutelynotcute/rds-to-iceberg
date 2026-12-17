@@ -1,5 +1,29 @@
 # Production approval withheld
 
+## Local Iceberg v3 qualification, 17 December 2026
+
+The [recovery test](TESTING.md#iceberg-v3-correctness-recovery-and-load)
+killed the Rust writer **1,000 times per engine**. For each engine, 352
+interruptions occurred during upload, 344 after the first table committed
+and 304 after both tables committed but before journal acknowledgement.
+All 2,000 transactions recovered. After each recovery, an independent
+model matched both source tables and DuckDB reads of the pinned snapshots.
+
+A separate load test ran alongside fault injection on the same host.
+Each engine handled 600 transactions and 600 rollbacks, with 602,400
+captured changes. The target was 1,000 changes/s and p95 below 5 seconds.
+
+| Local source | Elapsed | Changes/s | p95 from commit through verification |
+|---|---:|---:|---:|
+| MySQL | 396.94 s | 1,518 | 773 ms |
+| PostgreSQL | 452.49 s | 1,331 | 1,170 ms |
+
+These runs used the release writer, embedded Debezium, a SQL catalog and
+emulated S3. Each transaction changed about 1,000 rows across two tables
+with 501 live rows each. Small transactions, larger tables, sustained
+backlogs and managed infrastructure can give very different results.
+Neither test establishes day-long reliability or AWS cost per change.
+
 ## Managed Iceberg v3 validation, 17 December 2026
 
 The [AWS test](AWS_TEST_RESULTS.md) matched all 28 independent DuckDB

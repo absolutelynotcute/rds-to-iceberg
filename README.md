@@ -8,7 +8,7 @@ The worker takes an initial copy of a table, then follows the MySQL binlog or Po
 
 [Run locally](#run-the-pipeline-locally) · [Explore the architecture](cloud/README.md) · [AWS test results](AWS_TEST_RESULTS.md) · [Production checklist](PRODUCTION_READINESS.md)
 
-> **Experimental.** Start with a fresh destination and a small, keyed workload. We test recovery by killing the writer between commits and checking the resulting tables with DuckDB.
+> **Experimental.** Start with a fresh destination and a small, keyed workload. Both engines passed [1,000 local writer interruptions each](PRODUCTION_READINESS.md). Managed failover and long-running recovery still need validation.
 
 ## Tested on AWS
 
