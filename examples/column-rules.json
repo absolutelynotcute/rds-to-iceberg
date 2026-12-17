@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "default": "exclude",
+  "tables": [
+    {
+      "source": {"table": "orders"},
+      "include": true,
+      "key": ["id"],
+      "columns": {"include": ["id", "qty"], "rename": {"id": "order_id", "qty": "quantity"}}
+    },
+    {
+      "source": {"table": "audit"},
+      "include": true,
+      "columns": {"exclude": ["private_notes"]}
+    }
+  ]
+}

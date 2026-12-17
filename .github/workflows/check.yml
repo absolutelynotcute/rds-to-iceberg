@@ -1,0 +1,71 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked
+      - run: |
+          python3 tests/log_output.py
+          python3 tests/batching.py
+          python3 tests/recovery.py
+          python3 tests/backup.py
+      - run: |
+          python3 -m pip install uv
+          uv run --with duckdb==1.5.5 python -c "import duckdb; duckdb.execute('INSTALL iceberg')"
+          python3 tests/guard_launch.py
+          uv run tests/handoff.py
+          uv run tests/source_positions.py
+          uv run tests/interop.py
+          uv run tests/crash_recovery.py
+          uv run tests/compaction.py
+      - run: sh scripts/package.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ice1-linux
+          path: dist/
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t ice1:ci .
+      - run: sh tests/container.sh ice1:ci
+  cloud-local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install uv
+      - run: scripts/cloud-check.sh
+      - run: cloud/.venv/bin/cfn-lint deploy/aws/*.yaml
+      - run: cd cloud && uv run --frozen ruff check *.py && uv run --frozen ruff format --check *.py
+      - run: docker build -t ice1-cloud:local -f cloud/Dockerfile .
+      - run: docker build -t ice1-capture:embedded deploy/capture
+      - run: uv run --project cloud --frozen python cloud/container_check.py
+      - name: Validate AWS sandbox offline
+        run: |
+          cloud/.venv/bin/ruff check deploy/sandbox/*.py
+          cloud/.venv/bin/ruff format --check deploy/sandbox/*.py
+          cloud/.venv/bin/python deploy/sandbox/validate.py
+          cloud/.venv/bin/python deploy/sandbox/test_run.py
+          cloud/.venv/bin/python deploy/sandbox/rehearse.py

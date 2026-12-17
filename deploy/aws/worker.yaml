@@ -1,0 +1,268 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Experimental ice1 single-source sandbox service, initially stopped
+Parameters:
+  Cluster:
+    Type: String
+  Subnets:
+    Type: List<AWS::EC2::Subnet::Id>
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  WorkerImage:
+    Type: String
+    AllowedPattern: '.+@sha256:[0-9a-f]{64}'
+  CaptureImage:
+    Type: String
+    AllowedPattern: '.+@sha256:[0-9a-f]{64}'
+  ExecutionRole:
+    Type: String
+  TaskRole:
+    Type: String
+  SourceSecretArn:
+    Type: String
+  ServerId:
+    Type: String
+  Slot:
+    Type: String
+    Default: debezium
+  JournalSecretArn:
+    Type: String
+  CaptureSecretArn:
+    Type: String
+  Database:
+    Type: String
+    AllowedPattern: 'ice1_[a-z0-9_]{4,48}'
+  Warehouse:
+    Type: String
+    AllowedPattern: 's3://.+/tables'
+  Generation:
+    Type: String
+    AllowedPattern: '[a-z0-9_]{8,60}'
+  Owner:
+    Type: String
+    AllowedPattern: '[a-z0-9_]{8,60}'
+  Connector:
+    Type: String
+    AllowedValues: [mysql, postgresql]
+  Routes:
+    Type: String
+  Schemas:
+    Type: String
+  AlertTopicArn:
+    Type: String
+  Desired:
+    Type: String
+    Default: '0'
+    AllowedValues: ['0','1']
+Conditions:
+  Enabled: !Equals [!Ref Desired, '1']
+Resources:
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/ice1/${Database}/${Generation}'
+      RetentionInDays: 14
+  Task:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Cpu: '1024'
+      Memory: '4096'
+      NetworkMode: awsvpc
+      RequiresCompatibilities: [FARGATE]
+      ExecutionRoleArn: !Ref ExecutionRole
+      TaskRoleArn: !Ref TaskRole
+      ContainerDefinitions:
+        - Name: writer
+          Image: !Ref WorkerImage
+          Essential: true
+          ReadonlyRootFilesystem: true
+          Memory: 2048
+          Environment:
+            - Name: ICE1_WAREHOUSE
+              Value: !Ref Warehouse
+            - Name: ICE1_SERVER_ID
+              Value: !Ref ServerId
+            - Name: ICE1_SLOT
+              Value: !Ref Slot
+            - Name: ICE1_GENERATION
+              Value: !Ref Generation
+            - Name: ICE1_OWNER
+              Value: !Ref Owner
+            - Name: ICE1_CONNECTOR
+              Value: !Ref Connector
+            - Name: ICE1_ROUTES
+              Value: !Ref Routes
+            - Name: ICE1_SCHEMAS
+              Value: !Ref Schemas
+          Secrets:
+            - Name: ICE1_SOURCE_URI
+              ValueFrom: !Ref SourceSecretArn
+            - Name: ICE1_JOURNAL_URI
+              ValueFrom: !Ref JournalSecretArn
+          HealthCheck:
+            Command: [CMD, /opt/ice1/.venv/bin/python, service.py, health]
+            Interval: 20
+            Timeout: 5
+            Retries: 3
+            StartPeriod: 45
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: ice1
+        - Name: capture
+          Image: !Ref CaptureImage
+          Essential: true
+          Memory: 2048
+          StopTimeout: 90
+          DependsOn:
+            - ContainerName: writer
+              Condition: HEALTHY
+          Secrets:
+            - Name: ICE1_CAPTURE_PROPERTIES
+              ValueFrom: !Ref CaptureSecretArn
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: ice1
+  Worker:
+    Type: AWS::ECS::Service
+    Properties:
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref Task
+      DesiredCount: !Ref Desired
+      DeploymentConfiguration:
+        MaximumPercent: 100
+        MinimumHealthyPercent: 0
+      LaunchType: FARGATE
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          Subnets: !Ref Subnets
+          SecurityGroups: [!Ref SecurityGroup]
+  MemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmActions: [!Ref AlertTopicArn]
+      Namespace: AWS/ECS
+      MetricName: MemoryUtilization
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 85
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: ClusterName
+          Value: !Ref Cluster
+        - Name: ServiceName
+          Value: !GetAtt Worker.Name
+  OldestPendingMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref Logs
+      FilterPattern: '{ $.oldest_seconds = * }'
+      MetricTransformations:
+        - MetricNamespace: !Sub 'ice1/${Generation}'
+          MetricName: OldestPending
+          MetricValue: '$.oldest_seconds'
+  OldestPendingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: !Sub 'ice1/${Generation}'
+      MetricName: OldestPending
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 120
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopicArn]
+  PendingMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref Logs
+      FilterPattern: '{ $.pending_fragments = * }'
+      MetricTransformations:
+        - MetricNamespace: !Sub 'ice1/${Generation}'
+          MetricName: Pending
+          MetricValue: '$.pending_fragments'
+  PendingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: !Sub 'ice1/${Generation}'
+      MetricName: Pending
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 15000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopicArn]
+  CommitTimeMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref Logs
+      FilterPattern: '{ $.publication_ms = * }'
+      MetricTransformations:
+        - MetricNamespace: !Sub 'ice1/${Generation}'
+          MetricName: CommitTime
+          MetricValue: '$.publication_ms'
+  CommitTimeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: !Sub 'ice1/${Generation}'
+      MetricName: CommitTime
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 30000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopicArn]
+  RetainedWALMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref Logs
+      FilterPattern: '{ $.retained_wal_bytes = * }'
+      MetricTransformations:
+        - MetricNamespace: !Sub 'ice1/${Generation}'
+          MetricName: RetainedWAL
+          MetricValue: '$.retained_wal_bytes'
+  RetainedWALAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: !Sub 'ice1/${Generation}'
+      MetricName: RetainedWAL
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 10737418240
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopicArn]
+  Heartbeat:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: !Sub 'ice1/${Generation}'
+      MetricName: Pending
+      Statistic: SampleCount
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      ActionsEnabled: !If [Enabled, true, false]
+      AlarmActions: [!Ref AlertTopicArn]
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardBody: !Sub |
+        {"widgets":[
+          {"type":"metric","x":0,"y":0,"width":12,"height":6,"properties":{"title":"Pending fragments and oldest age (s)","region":"${AWS::Region}","stat":"Maximum","period":60,"metrics":[["ice1/${Generation}","Pending"],[".","OldestPending",{"yAxis":"right"}]]}},
+          {"type":"metric","x":12,"y":0,"width":12,"height":6,"properties":{"title":"Publication (ms) and retained WAL (bytes)","region":"${AWS::Region}","stat":"Maximum","period":60,"metrics":[["ice1/${Generation}","CommitTime"],[".","RetainedWAL",{"yAxis":"right"}]]}}
+        ]}
+Outputs:
+  Definition:
+    Value: !Ref Task

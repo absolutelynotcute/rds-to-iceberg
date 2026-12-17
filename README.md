@@ -1,0 +1,81 @@
+# RDS to Iceberg
+
+**Replicate Amazon RDS for MySQL and Amazon Aurora PostgreSQL into Apache Iceberg v3 tables on S3, registered in AWS Glue.**
+
+The `ice1` worker takes an initial copy of a table, then follows the MySQL binlog or PostgreSQL write-ahead log. Inserts, updates and deletes become queryable table state. Debezium captures the changes. Rust writes Iceberg. You can run the whole pipeline on a laptop without an AWS account, Kafka cluster or Spark job.
+
+[Run locally](#run-the-pipeline-locally) · [Explore the architecture](cloud/README.md) · [AWS test results](AWS_TEST_RESULTS.md) · [Production checklist](PRODUCTION_READINESS.md)
+
+> **Experimental.** Start with a fresh destination and a small, keyed workload. We test recovery by killing the writer between commits and checking the resulting tables with DuckDB.
+
+## The test that drives the design
+
+Imagine an application moves one unit from an order to a ledger entry in a single database transaction. Both rows change together. What happens if the replication process dies after publishing `orders` but before publishing `ledger`?
+
+That is a real test in this repository. We stop the writer at that exact point, query both tables, restart it, then compare the rows against the source. Each table records the source position and a digest of the publication group. On restart, ice1 checks the first receipt and finishes the missing commit without applying the transfer twice.
+
+**A join of the latest snapshots can still see half a transfer.** The [pinned-read helper](cloud/README.md#batched-publication-and-consistent-joins) selects the last complete group across both tables. Use it when the join must balance during recovery.
+
+## How changes reach S3
+
+```mermaid
+flowchart LR
+    M["RDS MySQL<br/>binlog"] --> D["Debezium<br/>Embedded Engine"]
+    P["Aurora PostgreSQL<br/>logical replication"] --> D
+    D -->|JDBC| J[("PostgreSQL<br/>journal")]
+    J --> W["Rust<br/>Iceberg v3 writer"]
+    W -->|1. Upload immutable files| S[("Amazon S3")]
+    W -->|2. Commit table pointer| G["AWS Glue"]
+    G -->|Locate snapshot| Q["DuckDB"]
+    S -->|Read files| Q
+```
+
+1. **Capture durably.** Debezium sends batches directly to a PostgreSQL journal over JDBC. It acknowledges a batch after the journal commits. A source transaction can span multiple batches.
+2. **Validate the whole transaction.** Rust waits for the end marker, checks event order and counts, then prepares every affected table before the first upload. A bad row in the second table leaves the first untouched.
+3. **Write only what changed.** The writer uses key bounds to skip unrelated Parquet files. It preserves Iceberg v3 row IDs across updates and assigns a fresh ID when a deleted key is reused. An unchanged table with a snapshot needs only a metadata receipt.
+4. **Publish conditionally.** After each table’s files reach S3, Rust updates Glue using the version it observed. A stale writer cannot silently replace a newer pointer.
+
+The AWS worker has no HTTP ingestion endpoint. Java runs the embedded connectors. Python runs the service, fetches journal pages, loads table metadata and acknowledges native commits. The [Rust implementation](src/publication.rs) owns the publication loop.
+
+## Run the pipeline locally
+
+On Linux, install Docker, a current stable Rust toolchain, JDK 25, `uv`, `curl`, `tar` and `sha256sum`. Allow several GB for images and build artifacts. The first run downloads pinned dependencies.
+
+```sh
+git clone https://github.com/absolutelynotcute/rds-to-iceberg.git
+cd rds-to-iceberg
+scripts/cloud-check.sh
+```
+
+The suite starts disposable MySQL 8.4 and PostgreSQL 17 sources, real Debezium connectors, a PostgreSQL journal and SQL catalog, and a local S3 emulator. DuckDB opens the Iceberg files independently. Look for the final snapshot, update and restart checks for **both** databases.
+
+For a managed trial, [read the AWS sandbox guide](deploy/sandbox/README.md). You can estimate regional costs without credentials or provisioning resources.
+
+```sh
+scripts/aws-sandbox.sh plan --region us-west-2
+```
+
+## What we measure
+
+| Question | Evidence |
+|---|---|
+| Can the writer recover without losing or duplicating changes? | [Crash and replay tests](cloud/batch_check.py) interrupt multi-table commits, change the batch limit and add more transactions before retrying. |
+| Can a sparse update stay cheap? | [A 22,000-row fixture](cloud/range_check.py) changes two key ranges after a cold restart. It fetches 2 of 22 Parquet files. Manifest reads are counted separately. |
+| How much does batching save? | In a local burst of 12 transactions touching two tables, separate commits made **96 S3 PUTs**. One group made **8**. Batching is opt-in and changes checkpoint granularity. |
+| Can old files be removed safely? | [Offline cleanup tests](cloud/reclaim_check.py) exercise versioned objects, stale plans, ambiguous versions and readback of retained snapshots. |
+
+A two-minute local release run applied **1,037,900 changes** to a 1,000-key table. Publication latency was **9.4 ms median** and **14.4 ms p95** per 100 changes. This test used local storage and excluded source capture. See the [measurement details](PRODUCTION_READINESS.md#local-results-with-the-native-publication-loop) before sizing a deployment.
+
+## Is this a fit?
+
+Try it if you have explicit primary keys, one ordered capture stream per source and a workload where copy-on-write fits your latency budget. The cloud writer currently supports unpartitioned v3 tables and a [defined set of scalar types](cloud/README.md#limits). A streaming transaction must fit within 10,000 changes and 16 MiB. Schema additions require an offline step.
+
+We are testing managed recovery, sustained throughput and the cost of maintaining table history. Large-table scaling, automated failover and long-running production operation remain open. The [standalone local CLI](LOCAL_CLI.md) uses a separate SQLite and filesystem architecture.
+
+## Inspiration
+
+[Debezium Server Iceberg](https://github.com/memiiso/debezium-server-iceberg) inspired the direct path from database changes to Iceberg. [Why We Didn’t Rewrite Debezium in Rust](https://blog.dataengineerthings.org/why-we-didnt-rewrite-debezium-in-rust-66c35ae9dce8) helped frame where Rust belongs in this project. We kept Debezium’s database connectors and focused our Rust work on transaction recovery, file selection, row lineage and catalog commits.
+
+## Contributing
+
+A useful contribution starts with a reproducible failure. Share the source engine and version, a small schema, the SQL transaction, where you interrupted the pipeline and the rows you expected after restart. Use synthetic data and remove credentials. For performance changes, include the batch size, file count, S3 requests and an independent readback.

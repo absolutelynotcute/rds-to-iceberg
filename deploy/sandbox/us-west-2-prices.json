@@ -1,0 +1,36 @@
+{
+  "region": "us-west-2",
+  "at": "2026-12-16T08:30:09.300968+00:00",
+  "rates": {
+    "rds_gb": 0.115,
+    "aurora": 0.073,
+    "journal": 0.016,
+    "acu": 0.12,
+    "mysql": 0.016,
+    "host": 0.0416,
+    "ebs_gb": 0.08,
+    "cpu": 0.04048,
+    "memory": 0.004445,
+    "ipv4": 0.005
+  },
+  "public_price_lists": [
+    "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRDS/current/us-west-2/index.csv",
+    "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-west-2/index.csv",
+    "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonECS/current/us-west-2/index.csv",
+    "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonVPC/current/us-west-2/index.csv"
+  ],
+  "usd_hour_host_including_volume_and_ipv4": 0.04882222222222222,
+  "usd_hour_fargate_plus_rds_journal": 0.08245444444444446,
+  "variable_charge_allowances_usd": {
+    "Aurora 10 GB storage and 1M IO": 0.4,
+    "S3 up to 5 GB, 20000 writes and 100000 reads": 0.4,
+    "Glue requests and catalog storage, Athena up to 1 GiB": 0.15,
+    "secret, logs, timer and control plane": 0.25,
+    "inter-AZ, transfer and backups": 0.35,
+    "retry and deletion, CPU credits and rounding": 0.5
+  },
+  "upper_hourly": 0.18801666666666667,
+  "likely_usd": 0.64,
+  "planning_upper_usd": 2.426,
+  "assumptions": "No credits. Minimum one hour modeled per instance including 10-minute minima. One source each, no snapshots, no ECR, no paid endpoints or NAT. Variable charges are allowances, not a hard billing cap."
+}

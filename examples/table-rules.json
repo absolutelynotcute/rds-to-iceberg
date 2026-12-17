@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "default": "exclude",
+  "tables": [
+    {
+      "source": {"name": "shop", "db": "sales", "schema": "public", "table": "orders"},
+      "include": true,
+      "key": ["id"]
+    },
+    {
+      "source": {"name": "shop", "db": "sales", "schema": "public", "table": "order_lines"},
+      "include": true,
+      "key": ["order_id", "line_no"]
+    },
+    {
+      "source": {"name": "shop", "db": "sales", "schema": "public", "table": "audit"},
+      "include": true,
+      "key": []
+    }
+  ]
+}

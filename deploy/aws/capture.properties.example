@@ -1,0 +1,46 @@
+# Template for a private secret. Replace every placeholder, use Java
+# properties escaping, and retain just one source section. Do not commit secrets.
+ice1.generation=GENERATION
+ice1.owner=OWNER
+ice1.server=SERVER_ID
+debezium.source.name=GENERATION
+debezium.source.topic.prefix=GENERATION
+debezium.source.database.hostname=WRITER_HOST
+debezium.source.database.user=REPLICATION_USER
+debezium.source.database.password=REPLICATION_PASSWORD
+debezium.source.provide.transaction.metadata=true
+debezium.source.tombstones.on.delete=false
+debezium.source.decimal.handling.mode=string
+debezium.source.binary.handling.mode=base64
+debezium.source.offset.storage=io.debezium.storage.jdbc.offset.JdbcOffsetBackingStore
+debezium.source.offset.storage.jdbc.connection.url=jdbc:postgresql://JOURNAL_HOST:5432/JOURNAL_DB?sslmode=verify-full&sslrootcert=/opt/rds.pem
+debezium.source.offset.storage.jdbc.connection.user=JDBC_USER
+debezium.source.offset.storage.jdbc.connection.password=JDBC_PASSWORD
+debezium.source.offset.storage.jdbc.table.name=GENERATION_offsets
+debezium.source.offset.flush.interval.ms=1000
+
+# Aurora PostgreSQL writer
+debezium.source.connector.class=io.debezium.connector.postgresql.PostgresConnector
+debezium.source.database.port=5432
+debezium.source.database.dbname=shop
+debezium.source.database.sslmode=verify-full
+debezium.source.database.sslrootcert=/opt/rds.pem
+debezium.source.plugin.name=pgoutput
+debezium.source.slot.name=GENERATION
+debezium.source.publication.name=GENERATION
+debezium.source.publication.autocreate.mode=disabled
+debezium.source.table.include.list=public[.]orders
+
+# RDS MySQL writer
+debezium.source.connector.class=io.debezium.connector.mysql.MySqlConnector
+debezium.source.database.port=3306
+debezium.source.database.ssl.mode=verify_identity
+debezium.source.database.server.id=UNIQUE_INTEGER
+debezium.source.database.include.list=shop
+debezium.source.table.include.list=shop[.]orders
+debezium.source.include.schema.changes=false
+debezium.source.schema.history.internal=io.debezium.storage.jdbc.history.JdbcSchemaHistory
+debezium.source.schema.history.internal.jdbc.connection.url=jdbc:postgresql://JOURNAL_HOST:5432/JOURNAL_DB?sslmode=verify-full&sslrootcert=/opt/rds.pem
+debezium.source.schema.history.internal.jdbc.connection.user=JDBC_USER
+debezium.source.schema.history.internal.jdbc.connection.password=JDBC_PASSWORD
+debezium.source.schema.history.internal.jdbc.table.name=GENERATION_history

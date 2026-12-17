@@ -1,0 +1,71 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Isolated ice1 Iceberg validation storage and bounded Athena workgroup
+Parameters:
+  DatabaseName:
+    Type: String
+    AllowedPattern: 'ice1_[a-z0-9_]{4,48}'
+Resources:
+  Warehouse:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireQueryResultsOnly
+            Prefix: results/
+            Status: Enabled
+            ExpirationInDays: 7
+            NoncurrentVersionExpirationInDays: 7
+  Transport:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Warehouse
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt Warehouse.Arn
+              - !Sub '${Warehouse.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+  Catalog:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: !Ref DatabaseName
+        LocationUri: !Sub 's3://${Warehouse}/tables/'
+  Workgroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: !Ref DatabaseName
+      RecursiveDeleteOption: true
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        PublishCloudWatchMetricsEnabled: true
+        BytesScannedCutoffPerQuery: 104857600
+        ResultConfiguration:
+          OutputLocation: !Sub 's3://${Warehouse}/results/'
+          EncryptionConfiguration:
+            EncryptionOption: SSE_S3
+Outputs:
+  Warehouse:
+    Value: !Sub 's3://${Warehouse}/tables'
+  Database:
+    Value: !Ref DatabaseName

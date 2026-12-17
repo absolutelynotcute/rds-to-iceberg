@@ -1,0 +1,103 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Disposable private single writer for ice1
+Parameters:
+  Name:
+    Type: String
+  Engine:
+    Type: String
+    AllowedValues: [mysql, aurora-postgresql]
+  Version:
+    Type: String
+  Size:
+    Type: String
+    AllowedValues: [db.t4g.micro, db.t4g.medium, db.serverless]
+  SubnetGroup:
+    Type: String
+  Group:
+    Type: AWS::EC2::SecurityGroup::Id
+  Secret:
+    Type: String
+Conditions:
+  Mysql: !Equals [!Ref Engine, mysql]
+  Aurora: !Equals [!Ref Engine, aurora-postgresql]
+  Serverless: !Equals [!Ref Size, db.serverless]
+Resources:
+  MysqlSettings:
+    Condition: Mysql
+    Type: AWS::RDS::DBParameterGroup
+    Properties:
+      Description: Ice1 change capture
+      Family: mysql8.4
+      Parameters:
+        binlog_format: ROW
+        binlog_row_image: FULL
+        require_secure_transport: '1'
+  MysqlWriter:
+    Condition: Mysql
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      DBInstanceIdentifier: !Ref Name
+      Engine: mysql
+      EngineVersion: !Ref Version
+      DBName: shop
+      DBInstanceClass: !Ref Size
+      DBParameterGroupName: !Ref MysqlSettings
+      MasterUsername: iceadmin
+      MasterUserPassword: !Sub '{{resolve:secretsmanager:${Secret}:SecretString}}'
+      DBSubnetGroupName: !Ref SubnetGroup
+      VPCSecurityGroups: [!Ref Group]
+      StorageType: gp3
+      AllocatedStorage: '20'
+      StorageEncrypted: true
+      MultiAZ: false
+      PubliclyAccessible: false
+      AutoMinorVersionUpgrade: false
+      BackupRetentionPeriod: 1
+      DeleteAutomatedBackups: true
+      DeletionProtection: false
+  AuroraSettings:
+    Type: AWS::RDS::DBClusterParameterGroup
+    Condition: Aurora
+    Properties:
+      Description: Ice1 logical replication
+      Family: aurora-postgresql17
+      Parameters:
+        rds.logical_replication: '1'
+        rds.force_ssl: '1'
+  Cluster:
+    Condition: Aurora
+    Type: AWS::RDS::DBCluster
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      DBClusterIdentifier: !Ref Name
+      Engine: aurora-postgresql
+      EngineVersion: !Ref Version
+      DatabaseName: shop
+      DBClusterParameterGroupName: !Ref AuroraSettings
+      MasterUsername: iceadmin
+      MasterUserPassword: !Sub '{{resolve:secretsmanager:${Secret}:SecretString}}'
+      DBSubnetGroupName: !Ref SubnetGroup
+      VpcSecurityGroupIds: [!Ref Group]
+      StorageEncrypted: true
+      BackupRetentionPeriod: 1
+      DeleteAutomatedBackups: true
+      DeletionProtection: false
+      ServerlessV2ScalingConfiguration: !If [Serverless, {MinCapacity: 0.5, MaxCapacity: 1}, !Ref 'AWS::NoValue']
+  AuroraWriter:
+    Condition: Aurora
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      DBClusterIdentifier: !Ref Cluster
+      DBInstanceIdentifier: !Sub '${Name}-writer'
+      DBInstanceClass: !Ref Size
+      Engine: aurora-postgresql
+      PubliclyAccessible: false
+      AutoMinorVersionUpgrade: false
+Outputs:
+  Host:
+    Value: !If [Mysql, !GetAtt MysqlWriter.Endpoint.Address, !GetAtt Cluster.Endpoint.Address]

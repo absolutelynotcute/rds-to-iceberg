@@ -1,0 +1,26 @@
+/target/
+/warehouse/
+
+/cloud/.venv/
+__pycache__/
+/cloud/.ruff_cache/
+
+# Private development and deployment state
+/.lca*
+/.ruff_cache/
+/GOAL*.txt
+/GOAL*_PROGRESS.md
+.env
+.env.*
+.aws/
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+*.tfstate*
+*.sqlite*
+*.db
+*.tar.gz
+run[0-9]*.json
+/dist/

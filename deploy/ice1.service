@@ -1,0 +1,27 @@
+[Unit]
+Description=ice1 local ordered CDC sink
+After=local-fs.target
+RequiresMountsFor=/var/lib/ice1
+
+[Service]
+Type=simple
+User=ice1
+Group=ice1
+UMask=0077
+EnvironmentFile=/etc/ice1/warehouse.env
+LoadCredential=bearer:/etc/ice1/bearer
+ExecStart=/usr/local/bin/ice1 --warehouse /var/lib/ice1/warehouse --warehouse-id ${WAREHOUSE_ID} --ordered --key id --listen 127.0.0.1:8088 --bearer-token-file %d/bearer --verify-on-start --log-format json
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=infinity
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ice1
+RestrictAddressFamilies=AF_INET AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

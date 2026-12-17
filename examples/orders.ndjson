@@ -1,0 +1,4 @@
+{"op":"r","source":{"name":"shop","db":"sales","schema":"public","table":"orders","ts_ms":1700000000000},"after":{"id":1,"status":"new"}}
+{"payload":{"op":"u","source":{"name":"shop","db":"sales","schema":"public","table":"orders","ts_ms":1700000001000},"before":{"id":1,"status":"new"},"after":{"id":1,"status":"paid"}}}
+{"op":"d","source":{"name":"shop","db":"sales","schema":"public","table":"orders","ts_ms":1700000002000},"before":{"id":1,"status":"paid"},"after":null}
+null

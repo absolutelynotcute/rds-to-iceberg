@@ -1,0 +1,13 @@
+*
+!Cargo.toml
+!Cargo.lock
+!src/
+!src/**
+!vendor/
+!vendor/**
+!cloud/
+cloud/*
+!cloud/*.py
+!cloud/pyproject.toml
+!cloud/uv.lock
+!cloud/intake.sql

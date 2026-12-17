@@ -1,0 +1,50 @@
+[package]
+name = "ice1"
+version = "0.1.0"
+edition = "2024"
+default-run = "ice1"
+
+[dependencies]
+futures = "0.3"
+anyhow = "1"
+aws-config = "1.15"
+aws-sdk-glue = "1.195"
+aws-sdk-s3 = {version="1.166",default-features=false,features=["default-https-client","rt-tokio"]}
+arrow-array = "58"
+arrow-schema = "58"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+base64 = "0.22"
+arrow-json = "58"
+axum = "0.8"
+clap = { version = "4", features = ["derive"] }
+iceberg = "0.10.1"
+iceberg-catalog-sql = "0.10.1"
+parquet = "58"
+rustix = { version = "1.1.6", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2.6.1"
+sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "postgres"] }
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+rustix = { version = "1.1.6", features = ["process"] }
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[patch.crates-io]
+iceberg-catalog-sql = { path = "vendor/iceberg-catalog-sql" }
+
+[profile.release.package.aws-sdk-glue]
+opt-level = 1
+codegen-units = 128
+
+[profile.release.package.aws-sdk-s3]
+opt-level = 1
+codegen-units = 128
