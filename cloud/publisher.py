@@ -22,7 +22,21 @@ def catalog():
     return load_catalog("ice1", **props)
 
 
-def initialize(cat, name, generation, owner, fields=None, keys=("id",)):
+def initialize(
+    cat,
+    name,
+    generation,
+    owner,
+    fields=None,
+    keys=("id",),
+    *,
+    metadata_codec="none",
+    adaptive_sizing=False,
+):
+    if type(adaptive_sizing) is not bool:
+        raise ValueError("expected a boolean adaptive_sizing")
+    if metadata_codec not in ("none", "gzip"):
+        raise ValueError("expected metadata_codec none or gzip")
     if fields is None:
         fields = {"id": "int", "amount": "int"}
     v3.initialize(
@@ -35,6 +49,8 @@ def initialize(cat, name, generation, owner, fields=None, keys=("id",)):
             "ice1.generation": generation,
             "ice1.sequence": "0",
             "ice1.owner": owner,
+            "write.metadata.compression-codec": metadata_codec,
+            "ice1.adaptive-sizing": str(adaptive_sizing).lower(),
         },
     )
 
@@ -108,7 +124,7 @@ def submit(tables, owner, batch, digest):
         t.catalog is not cat for t in targets.values()
     ):
         raise ValueError("expected distinct tables in one catalog")
-    v3.native(cat).request(
+    return v3.native(cat).request(
         {
             "owner": owner,
             "digest": digest,
@@ -144,7 +160,7 @@ def publish_group(tables, owner, batch):
         for t in tables.values()
     ):
         raise ValueError("out of order or conflicting delivery")
-    submit(tables, owner, batch, digest)
+    return submit(tables, owner, batch, digest)
 
 
 def add_column(table, generation, owner, column, spec):

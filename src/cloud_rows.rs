@@ -19,7 +19,8 @@ use std::{
     sync::Arc,
 };
 
-const LIMIT: usize = 20_000;
+pub const LIMIT: usize = 20_000;
+pub const HEAT: &str = "ice1.recent-rewrites";
 const RID: &str = "_row_id";
 const SEQ: &str = "_last_updated_sequence_number";
 
@@ -88,6 +89,7 @@ fn timestamp(s: &str) -> Result<i64> {
     Ok(dt.timestamp_micros())
 }
 
+#[derive(Clone)]
 struct Column {
     name: String,
     spec: String,
@@ -175,14 +177,25 @@ struct Change {
     after: Option<Vec<Cell>>,
 }
 
+#[derive(Default)]
+struct Replacement {
+    changed_keys: usize,
+    images: BTreeMap<Key, Row>,
+}
+
 pub struct Rows {
     schema: Schema,
     cols: Vec<Column>,
     keys: Vec<usize>,
     head_id: i32,
     touched: BTreeSet<Cell>,
+    // Full keys, not just the leading column used for manifest pruning.
+    owners: BTreeMap<Key, Option<usize>>,
+    replacements: HashMap<usize, Replacement>,
+    boundaries: BTreeSet<Cell>,
     changes: Vec<Change>,
     live: BTreeMap<Key, Row>,
+    recent: Vec<i64>,
 }
 
 impl Rows {
@@ -219,8 +232,12 @@ impl Rows {
             keys,
             head_id,
             touched: BTreeSet::new(),
+            owners: BTreeMap::new(),
+            replacements: HashMap::new(),
+            boundaries: BTreeSet::new(),
             changes: Vec::new(),
             live: BTreeMap::new(),
+            recent: Vec::new(),
         };
         for event in events {
             result.prepare(event)?;
@@ -259,6 +276,7 @@ impl Rows {
                     })
                     .collect::<Result<Key>>()?;
                 self.touched.insert(key[0].clone());
+                self.owners.insert(key.clone(), None);
                 Some(key)
             }
             "r" | "c" => None,
@@ -275,35 +293,164 @@ impl Rows {
                 .iter()
                 .map(|c| c.parse(image.get(&c.name).context("missing field")?))
                 .collect::<Result<Vec<_>>>()?;
-            self.touched.insert(self.key(&values)?[0].clone());
+            let key = self.key(&values)?;
+            self.touched.insert(key[0].clone());
+            self.owners.insert(key, None);
             Some(values)
         };
         self.changes.push(Change { old, after });
         Ok(())
     }
 
-    pub fn needs_file(&self, file: &DataFile) -> bool {
-        if self.touched.is_empty() {
-            return false;
-        }
-        let (Some(lo), Some(hi)) = (
-            file.lower_bounds().get(&self.head_id),
-            file.upper_bounds().get(&self.head_id),
-        ) else {
-            return true;
-        };
+    fn file_range(&self, file: &DataFile) -> Option<(Cell, Cell)> {
+        let lo = file.lower_bounds().get(&self.head_id)?;
+        let hi = file.upper_bounds().get(&self.head_id)?;
         use iceberg::spec::PrimitiveLiteral;
         let head_spec = self.cols[self.keys[0]].spec.as_str();
-        let (a, b) = match (head_spec, lo.literal(), hi.literal()) {
+        Some(match (head_spec, lo.literal(), hi.literal()) {
             ("int", PrimitiveLiteral::Long(a), PrimitiveLiteral::Long(b)) => {
                 (Cell::Long(*a), Cell::Long(*b))
             }
             ("text" | "json", PrimitiveLiteral::String(a), PrimitiveLiteral::String(b)) => {
                 (Cell::Text(a.clone()), Cell::Text(b.clone()))
             }
-            _ => return true,
+            _ => return None,
+        })
+    }
+
+    pub fn needs_file(&mut self, file: &DataFile) -> bool {
+        if self.touched.is_empty() {
+            return false;
+        }
+        let Some((a, b)) = self.file_range(file) else {
+            return true;
         };
+        // Split new keys at existing range edges, including untouched files.
+        self.boundaries.insert(a.clone());
+        self.boundaries.insert(b.clone());
         a > b || self.touched.range(a..=b).next().is_some()
+    }
+
+    pub fn supports_sizing(&self) -> bool {
+        self.keys.len() == 1 && matches!(self.cols[self.keys[0]].spec.as_str(), "int" | "text")
+    }
+
+    // Check the complete layout, including manifests we would otherwise reuse.
+    // Never bridge a live range, an insertion in a gap, or ambiguous legacy bounds.
+    pub fn cold_pair<'a>(
+        &self,
+        files: impl Iterator<Item = (&'a DataFile, i64)>,
+        next: i64,
+    ) -> Option<[String; 2]> {
+        let mut ranges = Vec::new();
+        for (file, seq) in files {
+            let (lo, hi) = self.file_range(file)?;
+            if lo > hi {
+                return None;
+            }
+            ranges.push((lo, hi, file, seq));
+        }
+        ranges.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        if ranges.windows(2).any(|w| w[0].1 >= w[1].0) {
+            return None;
+        }
+        ranges.windows(2).find_map(|w| {
+            let (lo, _, left, a) = &w[0];
+            let (_, hi, right, b) = &w[1];
+            (*a <= next - 32
+                && *b <= next - 32
+                && left.record_count().checked_add(right.record_count())? <= 8192
+                && left
+                    .file_size_in_bytes()
+                    .checked_add(right.file_size_in_bytes())?
+                    <= 8 * 1024 * 1024
+                && self.touched.range(lo..=hi).next().is_none())
+            .then(|| [left.file_path().into(), right.file_path().into()])
+        })
+    }
+
+    pub fn empty_file(&self) -> Self {
+        Self {
+            schema: self.schema.clone(),
+            cols: self.cols.clone(),
+            keys: self.keys.clone(),
+            head_id: self.head_id,
+            touched: BTreeSet::new(),
+            owners: BTreeMap::new(),
+            replacements: HashMap::new(),
+            boundaries: BTreeSet::new(),
+            changes: Vec::new(),
+            live: BTreeMap::new(),
+            recent: Vec::new(),
+        }
+    }
+
+    // Budget retained windows by decoded capacity, not compressed file size.
+    pub fn decoded_bytes(&self) -> usize {
+        fn cells(values: &Vec<Cell>) -> usize {
+            values.capacity() * size_of::<Cell>()
+                + values
+                    .iter()
+                    .map(|cell| match cell {
+                        Cell::Text(s) => s.capacity(),
+                        Cell::Bytes(b) => b.capacity(),
+                        _ => 0,
+                    })
+                    .sum::<usize>()
+        }
+        self.live
+            .iter()
+            .map(|(key, row)| {
+                // Allow slack for partially filled B-tree nodes.
+                2 * size_of::<(Key, Row)>() + cells(key) + cells(&row.values)
+            })
+            .sum()
+    }
+
+    // Retain only the preimages needed by the ordered transaction simulation.
+    pub fn extract(&mut self, index: usize, file: &mut Self) -> Result<()> {
+        // Give gap inserts a home without widening the existing file. An
+        // exact match below wins even for legacy overlapping ranges.
+        if let (Some((lo, _)), Some((hi, _))) =
+            (file.live.first_key_value(), file.live.last_key_value())
+        {
+            for (_, owner) in self.owners.range_mut(lo.clone()..=hi.clone()) {
+                owner.get_or_insert(index);
+            }
+        }
+        for (key, row) in file.live.extract_if(.., |key, _| {
+            if let Some(owner) = self.owners.get_mut(key) {
+                *owner = Some(index);
+                true
+            } else {
+                false
+            }
+        }) {
+            ensure!(self.live.insert(key, row).is_none(), "duplicate stored key");
+        }
+        Ok(())
+    }
+
+    pub fn replace(&mut self, index: usize, file: &mut Self) -> usize {
+        file.live.retain(|key, _| !self.owners.contains_key(key));
+        let mut changes = self.replacements.remove(&index).unwrap_or_default();
+        file.live.append(&mut changes.images);
+        changes.changed_keys
+    }
+
+    pub fn inserts(&self) -> Result<Vec<(RecordBatch, Option<Bounds>)>> {
+        let entries: Vec<_> = self.live.iter().collect();
+        let mut outputs = Vec::new();
+        for group in entries.chunk_by(|(left, _), (right, _)| {
+            left[0] == right[0] || self.boundaries.range(&left[0]..=&right[0]).next().is_none()
+        }) {
+            let rows: Vec<_> = group.iter().map(|(_, row)| *row).collect();
+            outputs.push((
+                self.build_batch(&rows)?,
+                self.range_bounds(group[0].0, group[group.len() - 1].0),
+            ));
+        }
+        Ok(outputs)
     }
 
     pub fn read(&mut self, raw: Bytes, first: u64, seq: i64, count: u64) -> Result<()> {
@@ -312,7 +459,17 @@ impl Rows {
             "oversized affected files"
         );
         let mut offset = 0u64;
-        for batch in ParquetRecordBatchReaderBuilder::try_new(raw)?.build()? {
+        let reader = ParquetRecordBatchReaderBuilder::try_new(raw)?;
+        self.recent = reader
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .and_then(|fields| fields.iter().find(|kv| kv.key == HEAT))
+            .and_then(|kv| kv.value.as_deref())
+            .and_then(|value| serde_json::from_str::<Vec<i64>>(value).ok())
+            .filter(|v| v.len() <= 2 && v.windows(2).all(|w| w[0] < w[1]))
+            .unwrap_or_default();
+        for batch in reader.build()? {
             let batch = batch?;
             ensure!(
                 offset + batch.num_rows() as u64 <= count,
@@ -391,11 +548,40 @@ impl Rows {
                 ensure!(self.live.len() <= LIMIT, "affected range too large");
             }
         }
+        // Route only final images, after validating every intermediate change.
+        for (key, owner) in &self.owners {
+            if let Some(index) = owner {
+                let changes = self.replacements.entry(*index).or_default();
+                changes.changed_keys += 1;
+                if let Some((key, row)) = self.live.remove_entry(key) {
+                    changes.images.insert(key, row);
+                }
+            }
+        }
         Ok(())
     }
 
-    pub fn bounds(&self) -> Option<Bounds> {
-        self.range_bounds(self.live.first_key_value()?.0, self.live.last_key_value()?.0)
+    // Heat is advisory only. Reset it after a split, dense update or compaction.
+    pub fn sizing(
+        &mut self,
+        next: i64,
+        compressed_bytes: u64,
+        changed_keys: usize,
+    ) -> (usize, Option<String>) {
+        let n = self.live.len();
+        if n < 128
+            || (n <= 512 && compressed_bytes <= 8 * 1024 * 1024)
+            || changed_keys == 0
+            || changed_keys > n / 4
+        {
+            return (LIMIT, None);
+        }
+        self.recent.retain(|&seq| seq > next - 5 && seq < next);
+        if self.recent.len() == 2 {
+            return (n.div_ceil(2).min(LIMIT), None);
+        }
+        self.recent.push(next);
+        (LIMIT, Some(serde_json::json!(self.recent).to_string()))
     }
 
     fn range_bounds(&self, first: &Key, last: &Key) -> Option<Bounds> {
@@ -406,14 +592,6 @@ impl Rows {
             _ => None,
         };
         Some((self.head_id, datum(first)?, datum(last)?))
-    }
-
-    pub fn batch(&self) -> Result<Option<RecordBatch>> {
-        if self.live.is_empty() {
-            return Ok(None);
-        }
-        let rows: Vec<&Row> = self.live.values().collect();
-        Ok(Some(self.build_batch(&rows)?))
     }
 
     pub fn batches(&self, max_rows: usize) -> Result<Vec<(RecordBatch, Option<Bounds>)>> {
@@ -517,6 +695,9 @@ mod tests {
         };
         assert!(col.parse(&serde_json::json!("-0")).is_err());
         assert!(col.parse(&serde_json::json!("-1")).is_err());
-        assert_eq!(col.parse(&serde_json::json!("0")).unwrap(), Cell::Decimal(0));
+        assert_eq!(
+            col.parse(&serde_json::json!("0")).unwrap(),
+            Cell::Decimal(0)
+        );
     }
 }

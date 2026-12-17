@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, text
 import publisher
 from guard import Guard
 from journal import Journal
-from pipeline import group_delivery
+from pipeline import AdaptiveWindow, group_delivery
 
 
 def run():
@@ -72,6 +72,15 @@ def run():
         return
     if args.command == "initialize":
         schemas = json.loads(os.environ["ICE1_SCHEMAS"])
+        if any(
+            type(schemas[k].get("adaptive_sizing", False)) is not bool for k in routes
+        ):
+            parser.error("expected a boolean adaptive_sizing")
+        if any(
+            schemas[k].get("metadata_codec", "none") not in ("none", "gzip")
+            for k in routes
+        ):
+            parser.error("expected metadata_codec none or gzip")
         Journal(engine, generation, {k: schemas[k]["keys"] for k in routes}).bind(
             owner, routes, connector, identity, initialize=True
         )
@@ -83,6 +92,8 @@ def run():
                 owner,
                 fields=schemas[source]["fields"],
                 keys=schemas[source]["keys"],
+                metadata_codec=schemas[source].get("metadata_codec", "none"),
+                adaptive_sizing=schemas[source].get("adaptive_sizing", False),
             )
         return
 
@@ -190,6 +201,13 @@ def run():
         )
         print(json.dumps(guard.check(journal)), flush=True)
     limit = int(os.getenv("ICE1_BATCH_TRANSACTIONS", "1"))
+    window_ms = int(os.getenv("ICE1_BATCH_WINDOW_MS", "0"))
+    target_ms = int(os.getenv("ICE1_BATCH_TARGET_MS", "0"))
+    if target_ms and (limit < 2 or not window_ms):
+        parser.error(
+            "adaptive batching requires at least two transactions and a positive window"
+        )
+    adaptive = AdaptiveWindow(target_ms, window_ms) if target_ms else None
 
     def heartbeat():
         with engine.begin() as db:
@@ -210,18 +228,35 @@ def run():
             heartbeat()
             checked = time.monotonic()
         publisher.laggard(tables, generation, owner)
-        batch = group_delivery(journal, tables, connector == "postgresql", limit)
+        batch = group_delivery(
+            journal,
+            tables,
+            connector == "postgresql",
+            limit,
+            window_ms=window_ms,
+            adaptive=adaptive,
+        )
         if batch:
             start = time.monotonic()
-            publisher.publish_group(tables, owner, batch)
+            metrics = publisher.publish_group(tables, owner, batch)
             journal.advance(batch["cursor"])
+            elapsed_ms = (time.monotonic() - start) * 1000
+            transactions = len(batch.get("transactions", [1]))
+            if adaptive is not None:
+                metrics["batch_budget_ms"] = adaptive.budget_ms
+                if batch.get("transaction") is not None or "transactions" in batch:
+                    adaptive.observe(
+                        transactions, elapsed_ms, metrics["write_amplification"]
+                    )
+                metrics["batch_reserve_ms"] = round(adaptive.reserve_ms)
             print(
                 json.dumps(
                     {
                         "sequence": batch["sequence"],
                         "rows": len(batch["events"]),
-                        "transactions": len(batch.get("transactions", [1])),
-                        "publication_ms": round((time.monotonic() - start) * 1000),
+                        "transactions": transactions,
+                        "publication_ms": round(elapsed_ms),
+                        **metrics,
                     }
                 ),
                 flush=True,

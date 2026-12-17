@@ -33,7 +33,8 @@ fn owned(relative: &str) -> bool {
             .strip_suffix("-list.avro")
             .or_else(|| file.strip_suffix(".avro"))
             .or_else(|| {
-                let (n, id) = file.strip_suffix(".metadata.json")?.split_once('-')?;
+                let stem = file.strip_suffix(".metadata.json")?;
+                let (n, id) = stem.strip_suffix(".gz").unwrap_or(stem).split_once('-')?;
                 (n.len() >= 5 && n.bytes().all(|b| b.is_ascii_digit())).then_some(id)
             }),
         _ => None,
@@ -42,6 +43,13 @@ fn owned(relative: &str) -> bool {
 }
 
 impl Store {
+    async fn read_metadata(&self, path: &str) -> Result<TableMetadata> {
+        // History may span codec changes. Decode each object independently.
+        let io = FileIO::new_with_memory();
+        io.new_output(path)?.write(self.get(path).await?).await?;
+        Ok(TableMetadata::read_from(&io, path).await?)
+    }
+
     async fn check_pointer(&self, c: &Cleanup) -> Result<()> {
         let [db, name] = &c.table;
         let head: String = match &self.catalog {
@@ -73,7 +81,7 @@ impl Store {
 
     pub async fn reclaim(&self, c: Cleanup) -> Result<Value> {
         self.check_pointer(&c).await?;
-        let head: TableMetadata = serde_json::from_slice(&self.get(&c.head).await?)?;
+        let head = self.read_metadata(&c.head).await?;
         let root = format!("{}/", head.location());
         ensure!(
             head.properties().get("ice1.owner") == Some(&c.owner)
@@ -105,7 +113,7 @@ impl Store {
         };
         protect(&c.head, &head)?;
         for log in head.metadata_log() {
-            let meta: TableMetadata = serde_json::from_slice(&self.get(&log.metadata_file).await?)?;
+            let meta = self.read_metadata(&log.metadata_file).await?;
             protect(&log.metadata_file, &meta)?;
         }
         for path in lists {

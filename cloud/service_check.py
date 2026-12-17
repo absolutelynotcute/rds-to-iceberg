@@ -73,6 +73,9 @@ def run():
             ICE1_CONNECTOR="postgresql",
             ICE1_OWNER="a",
             ICE1_SERVER_ID="fixture",
+            ICE1_BATCH_TRANSACTIONS="32",
+            ICE1_BATCH_WINDOW_MS="50",
+            ICE1_BATCH_TARGET_MS="200",
             ICE1_JOURNAL_URI=os.environ["ICE1_SQL_URI"],
         )
         subprocess.run(

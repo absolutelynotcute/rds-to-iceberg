@@ -1,6 +1,18 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Experimental ice1 single-source sandbox service, initially stopped
 Parameters:
+  BatchTransactions:
+    Type: String
+    AllowedPattern: '([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8])'
+    Default: '1'
+  BatchWindowMs:
+    Type: String
+    AllowedPattern: '(0|[1-9][0-9]{0,3}|10000)'
+    Default: '0'
+  BatchTargetMs:
+    Type: String
+    AllowedPattern: '(0|[1-9][0-9]{0,3}|[1-5][0-9]{4}|60000)'
+    Default: '0'
   Cluster:
     Type: String
   Subnets:
@@ -79,6 +91,12 @@ Resources:
           Environment:
             - Name: AWS_DEFAULT_REGION
               Value: !Ref AWS::Region
+            - Name: ICE1_BATCH_TRANSACTIONS
+              Value: !Ref BatchTransactions
+            - Name: ICE1_BATCH_WINDOW_MS
+              Value: !Ref BatchWindowMs
+            - Name: ICE1_BATCH_TARGET_MS
+              Value: !Ref BatchTargetMs
             - Name: ICE1_WAREHOUSE
               Value: !Ref Warehouse
             - Name: ICE1_SERVER_ID

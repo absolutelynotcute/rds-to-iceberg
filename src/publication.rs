@@ -163,8 +163,19 @@ impl Group {
         let mut staged = Vec::new();
         let mut size = 0usize;
         for req in requests {
+            // Count only participants still pending on this attempt. Exclude
+            // envelope/transaction metadata and count one image per event.
+            for event in req.events.iter().flatten() {
+                let image = if event["op"] == "d" {
+                    "before"
+                } else {
+                    "after"
+                };
+                cache.io.logical_bytes += serde_json::to_vec(&event[image])?.len();
+            }
             let next = prepare(req, store, cache).await?;
-            size += next.files.iter().map(|(_, data)| data.len()).sum::<usize>();
+            size +=
+                next.encoded.len() + next.files.iter().map(|(_, data)| data.len()).sum::<usize>();
             ensure!(
                 size <= 256 * 1024 * 1024,
                 "group exceeds staged output limit"
@@ -186,7 +197,9 @@ impl Group {
             input.read_line(&mut ack)?;
             ensure!(ack == "ok\n", "lost coordinator");
         }
-        Ok(json!({"done":true,"reads":cache.reads,"parquet_reads":cache.parquet_reads}))
+        Ok(
+            json!({"done":true,"reads":cache.reads,"parquet_reads":cache.parquet_reads,"io":cache.io}),
+        )
     }
 }
 
@@ -194,7 +207,9 @@ impl Group {
 mod tests {
     use super::*;
     use iceberg::TableCreation;
-    use iceberg::spec::{FormatVersion, NestedField, PrimitiveType, Schema, TableMetadataBuilder, Type};
+    use iceberg::spec::{
+        FormatVersion, NestedField, PrimitiveType, Schema, TableMetadataBuilder, Type,
+    };
 
     fn standalone_group(digest: &str, stored_digest: &str) -> Group {
         let schema = Schema::builder()
@@ -248,7 +263,12 @@ mod tests {
     fn standalone_replay_verifies_digest() {
         let digest = "a".repeat(64);
         let other = "b".repeat(64);
-        assert!(standalone_group(&digest, &digest).plan().unwrap().is_empty());
+        assert!(
+            standalone_group(&digest, &digest)
+                .plan()
+                .unwrap()
+                .is_empty()
+        );
         assert!(standalone_group(&digest, &other).plan().is_err());
     }
 }

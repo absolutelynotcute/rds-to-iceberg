@@ -48,6 +48,10 @@ def run():
             table = cat.load_table(name)
             prefix = table.location().split("/", 3)[3]
             for seq in range(1, 5):
+                if seq == 3:
+                    pub.v3.commit(table, {"write.metadata.compression-codec": "gzip"})
+                    table = cat.load_table(name)
+                    assert table.metadata_location.endswith(".gz.metadata.json")
                 pub.publish(table, "owner", change(seq))
             old = table.metadata_location
             assert pub.expire_metadata(table, "test", "owner", 2, 2**62) == 2
@@ -110,7 +114,11 @@ def run():
         keys = {r[0] for r in preview["candidates"]}
         assert any(k.endswith(".parquet") for k in keys), keys
         assert any(k.endswith(".avro") for k in keys), keys
-        assert any(k.endswith(".metadata.json") for k in keys), keys
+        assert any(k.endswith(".gz.metadata.json") for k in keys), keys
+        assert any(
+            k.endswith(".metadata.json") and not k.endswith(".gz.metadata.json")
+            for k in keys
+        ), keys
         before = versions()
         report = plan(table, preview["plan"])
         assert report["deleted"] == len(keys) and versions() == before - keys

@@ -11,7 +11,7 @@ from moto.s3.responses import S3Response
 
 from check import fixture, pub
 from journal import Journal
-from pipeline import group_delivery
+from pipeline import AdaptiveWindow, group_delivery
 
 
 def run(cat, reader, limit, pg):
@@ -97,8 +97,16 @@ def run(cat, reader, limit, pg):
     if limit == 1:
         return
     journal.receive({"status": "END", "id": "13:130", "event_count": 2})
-    receive(14)
-    batch = ready()
+
+    # Deliver a second transaction only once the first complete one has
+    # drained. A full batch must return without another wait.
+    def arrive(timeout):
+        assert 0 < timeout <= 0.5
+        receive(14)
+
+    with patch.object(journal, "wait", side_effect=arrive) as waited:
+        batch = group_delivery(journal, tables, pg, 2, window_ms=500)
+        assert waited.call_count == 1
     assert len(batch["transactions"]) == 2
     original = pub.v3.accept
 
@@ -119,7 +127,10 @@ def run(cat, reader, limit, pg):
     receive(15)
     journal = Journal(cat.engine, gen, journal.keys)
     journal.bind("a", routes, "postgresql" if pg else "mysql", gen)
-    replay = group_delivery(journal, tables, pg, 1, 0)
+    with patch.object(journal, "lag", side_effect=AssertionError("replay cannot wait")):
+        replay = group_delivery(
+            journal, tables, pg, 1, 0, adaptive=AdaptiveWindow(100, 50)
+        )
     assert replay == batch
 
     bad = deepcopy(replay)
@@ -131,7 +142,13 @@ def run(cat, reader, limit, pg):
     else:
         raise AssertionError("accepted conflicting retry")
     assert read(load()) == [88, 12]
-    pub.publish_group(tables, "a", replay)
+    metrics = pub.publish_group(tables, "a", replay)
+    assert metrics["parquet_files_written"] == 1
+    assert metrics["logical_bytes"] == sum(
+        len(json.dumps(e["after"], separators=(",", ":")).encode())
+        for e in replay["events"]
+        if e["source"]["table"] == "ledger"
+    )
     assert read(load()) == [86, 14]
     pub.publish_group(tables, "a", ready())
     assert read(load()) == [85, 15]
@@ -174,6 +191,82 @@ def run(cat, reader, limit, pg):
     print(
         f"PASS concurrent limit={limit} groups={groups} tx/s={count / (time.monotonic() - began):.1f}",
         flush=True,
+    )
+
+
+def check_adaptive(cat):
+    """Drive the real assembler with reproducible arrivals and a virtual clock."""
+    table = SimpleNamespace(
+        catalog=cat, properties={"ice1.generation": "timing", "ice1.sequence": "1"}
+    )
+    policy = AdaptiveWindow(100, 50)
+    clock = SimpleNamespace(now=0.0)
+
+    def run_window(arrivals, *, adaptive=policy, age=0, limit=8):
+        start = clock.now
+        schedule = [start + ms / 1000 for ms in arrivals]
+        fragments = []
+        for i in range(len(schedule)):
+            fragments.extend(
+                [
+                    {"status": "BEGIN", "id": str(i)},
+                    {
+                        "source": {"connector": "mysql", "table": "orders"},
+                        "op": "d",
+                        "transaction": {"id": str(i), "total_order": 1},
+                        "before": {"id": i},
+                    },
+                    {"status": "END", "id": str(i), "event_count": 1},
+                ]
+            )
+
+        def page(after):
+            return [
+                (i + 1, json.dumps(fragments[i]))
+                for i in range(after, len(fragments))
+                if schedule[i // 3] <= clock.now
+            ]
+
+        def wait(seconds):
+            clock.now = min(
+                [clock.now + seconds] + [t for t in schedule if t > clock.now]
+            )
+
+        journal = SimpleNamespace(
+            generation="timing",
+            page=page,
+            wait=wait,
+            lag=lambda: {"oldest_seconds": age / 1000},
+        )
+        batch = group_delivery(
+            journal, {"orders": table}, False, limit, window_ms=50, adaptive=adaptive
+        )
+        return len(batch["events"]), round((clock.now - start) * 1000)
+
+    with patch("pipeline.time", SimpleNamespace(monotonic=lambda: clock.now)):
+        assert run_window([0], adaptive=None) == (1, 50)
+        assert run_window([0]) == (1, 5)
+        assert run_window([0, 2, 4, 7]) == (3, 5)  # Arrivals don't reset the timer.
+        policy.observe(3, 10, 100)
+        assert run_window([0, 2, 4, 7]) == (4, 10)
+        policy.observe(4, 10, 100)
+        assert run_window([0], age=82) == (1, 8)
+        assert run_window([0], age=95) == (1, 0)
+        assert run_window([0] * 8) == (8, 0)
+        for age, count in ((49, 32), (50, 64), (100, 128)):
+            assert run_window([0] * 130, age=age, limit=128) == (count, 0)
+        assert run_window([0] * 80, age=100, limit=48) == (48, 0)
+        assert run_window([0] * 33, age=50, limit=128) == (33, 0)
+        assert run_window([0] * 130, adaptive=None, limit=128) == (128, 0)
+        for _ in range(5):
+            policy.observe(8, 10, 100)
+        assert run_window([0]) == (1, 50)
+        clock.now += 2
+        assert run_window([0]) == (1, 5)
+        policy.observe(1, 120, 1)
+        assert run_window([0]) == (1, 0)
+    print(
+        "PASS fixed vs adaptive windows, burst growth, age budget, full batch and idle reset"
     )
 
 
@@ -233,6 +326,7 @@ def check_limits(cat):
 if __name__ == "__main__":
     with fixture() as (_, cat, reader):
         cat.create_namespace("cdc")
+        check_adaptive(cat)
         run(cat, reader, 1, False)
         run(cat, reader, 32, False)
         run(cat, reader, 128, False)

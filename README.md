@@ -176,7 +176,7 @@ Maintenance commands run offline via `cloud/service.py` with capture and publica
 RDS to Iceberg is a strong fit when your tables have explicit primary keys, a single ordered capture stream per source, and a workload that fits copy-on-write latency budgets.
 
 - **Table layout:** Unpartitioned Iceberg v3 tables with explicit primary keys (`int`, `text`, `boolean`, `uint64`) and [typed scalar columns](cloud/README.md#limits) (`int`, `text`, `boolean`, `bytes`, `date`, `utc`, `json`, `uint64`, `decimal(p,s)`).
-- **Transaction & rewrite bounds:** Up to 10,000 events and 16 MiB per streaming transaction; up to 20,000 rows in the touched copy-on-write file set per commit.
+- **Transaction & rewrite bounds:** Up to 10,000 events and 16 MiB per streaming transaction; up to 20,000 rows per input file for CDC, with 256 MiB of staged output per group. Offline compaction still has a 20,000-row aggregate limit.
 - **Operations:** Additive nullable schema evolution, table compaction, and physical reclamation are currently offline commands. Automated failover, partitioned tables, and Iceberg v3 deletion vectors for large tables remain on the [roadmap](ROADMAP.md).
 - **Standalone local CLI:** The repository also includes a separate SQLite + local-filesystem CLI (`ice1`) documented in [LOCAL_CLI.md](LOCAL_CLI.md).
 

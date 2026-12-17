@@ -90,7 +90,12 @@ class NativeWriter:
             if targets:
                 if not message.get("done"):
                     raise RuntimeError("missing group completion")
-                return
+                metrics = message["io"]
+                logical = metrics["logical_bytes"]
+                metrics["write_amplification"] = (
+                    round(metrics["parquet_write_bytes"] / logical, 3) if logical else None
+                )
+                return metrics
             return message["location"], TableMetadataUtil.parse_obj(message["metadata"])
 
 
