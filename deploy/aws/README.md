@@ -1,7 +1,6 @@
 # Isolated AWS validation plan
 
-This is an unverified sandbox plan. No real account was used to develop
-it. Never run against a shared database. Confirm the account, region,
+The Fargate deployment has been checked offline. The [managed test](../../AWS_TEST_RESULTS.md) used EC2. Never run against a shared database. Confirm the account, region,
 budget, time limit, failover permissions and cleanup owner before use.
 Keep all resources in one region. Run local checks first.
 
@@ -72,20 +71,63 @@ workgroup caps bytes scanned per query. It cannot cap total charges.
    table names. Check status, then set Desired to 1 via a stack update.
    Do not use a two-container task for initialization.
 
+Set `WORKER` to a new stack name and `PARAMETERS` to the absolute path of a
+private CloudFormation parameter file. Use the [template parameters](worker.yaml)
+as the checklist. Supply secret ARNs only. For example, a MySQL source with
+an integer primary key and amount column uses these entries within the array.
+Replace the database name with the Glue database you created.
+
+```json
+[
+  {"ParameterKey":"Desired","ParameterValue":"0"},
+  {"ParameterKey":"Connector","ParameterValue":"mysql"},
+  {"ParameterKey":"Routes","ParameterValue":"{\"orders\":\"ice1_sandbox.orders\"}"},
+  {"ParameterKey":"Schemas","ParameterValue":"{\"orders\":{\"keys\":[\"id\"],\"fields\":{\"id\":\"int\",\"amount\":\"int\"}}}"}
+]
+```
+
 ```sh
 aws cloudformation create-stack --region "$REGION" --stack-name "$WORKER" \
   --template-body file://deploy/aws/worker.yaml --parameters "file://$PARAMETERS"
 aws cloudformation wait stack-create-complete --region "$REGION" --stack-name "$WORKER"
-# After initialization, change Desired in the parameter file to 1.
+```
+
+On a trusted private runner with the task role and the writer image's
+environment injected, run the following inside the writer image. Override
+its default entrypoint with a shell for this snippet, or pass each command
+name separately to the default entrypoint. Keep capture stopped.
+
+```sh
+set -eu
+cd /opt/ice1
+.venv/bin/python service.py initialize
+.venv/bin/python service.py status
+```
+
+Confirm the expected source tables, owner and generation. Change only
+`Desired` to `1` in the parameter file and return to the deployment shell.
+
+```sh
 aws cloudformation update-stack --region "$REGION" --stack-name "$WORKER" \
   --use-previous-template --parameters "file://$PARAMETERS"
 aws cloudformation wait stack-update-complete --region "$REGION" --stack-name "$WORKER"
 ```
 
+## Size the worker and journal
+
+The template uses a [supported Fargate size](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-cpu-memory-error.html) of 1 vCPU and 4 GiB per source.
+Treat this as a trial allocation. No sustained Fargate rate or minimum journal instance class has been measured.
+
+* **Measure two phases.** Record the initial copy separately from steady replication. During a representative peak, record source changes per second, published changes per second and the dashboard's oldest pending age. At a constant rate, estimated drain time in seconds is backlog in changes divided by (published changes/s minus incoming changes/s). A zero or negative difference means the backlog cannot drain at that load. Pending fragments and row changes are different units.
+* **Size the journal from growth.** Measure database size before and after a representative day, including indexes. On a dedicated journal, run `SELECT pg_database_size(current_database());` at both points. Multiply daily growth by days between maintenance runs, then budget separately for the initial copy, accumulated receipt identities, WAL, maintenance workspace and outage headroom. Monitor free space and write latency. Draining the queue does not reclaim disk. Review the [offline compaction rules](../../cloud/README.md#limits) before assuming any savings.
+* **Find the bottleneck.** If CPU is saturated while lag grows, trial a larger task CPU allocation. If a container reaches its memory limit, adjust that container's `Memory` and the task total together. Keep one active task per source. With spare CPU, check journal write latency, retained source logs, S3 requests and Glue commit times before buying more compute.
+* **Check hard limits.** Streaming transactions are limited to 10,000 events or 16 MiB, whichever comes first. Selected physical files may contain at most 20,000 rows combined. Larger tasks do not lift these [writer limits](../../cloud/README.md#limits).
+* **Compare cost at equal load.** Include the journal, network, logs, requests and retained object versions in the cost per million published changes. Measure idle cost separately. The EC2 sandbox estimate covers a disposable test only.
+
 ## Acceptance and teardown
 
 Repeat cloud/live_check.py's orders workload in each sandbox with writes
-during snapshot, and verify ordered rows in Athena after each drain. Kill
+during snapshot, and verify ordered rows with DuckDB after each drain. Kill
 a task during staging and after a catalog commit. Compare cursor, sequence,
 counts, values, keys and metadata pointers. Exercise denied writes, expired
 credentials, a full journal, lost source history and restore to a new

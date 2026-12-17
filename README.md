@@ -6,7 +6,7 @@ The worker takes an initial copy of a table, then follows the MySQL binlog or Po
 
 **On AWS**, run capture and publication as long-lived containers close to your databases. We [tested this on EC2](AWS_TEST_RESULTS.md) with private RDS and Aurora sources, S3 and Glue. **On a laptop**, run the same capture and write path with local databases, an S3 emulator and a SQL catalog. Neither setup needs Kafka or Spark. Local runs need no AWS account.
 
-[Run locally](#run-the-pipeline-locally) · [Explore the architecture](cloud/README.md) · [AWS test results](AWS_TEST_RESULTS.md) · [Production checklist](PRODUCTION_READINESS.md)
+[Run on AWS](#run-on-aws) · [Run locally](#run-the-pipeline-locally) · [Explore the architecture](cloud/README.md) · [AWS test results](AWS_TEST_RESULTS.md) · [Production checklist](PRODUCTION_READINESS.md)
 
 **Validation** · [28/28 source-to-Iceberg comparisons matched on AWS](AWS_TEST_RESULTS.md) · [1,000/1,000 local writer recoveries passed per engine](PRODUCTION_READINESS.md)
 
@@ -21,15 +21,36 @@ In a [managed test in Oregon](AWS_TEST_RESULTS.md), four clients committed 12 tr
 
 We checked the format version in S3 for all four tables. The same burst took about 47 seconds per engine in the previous implementation. This is a small recovery and correctness test. Use your own workload to estimate latency at scale.
 
-## Running continuously on AWS
+## Run on AWS
 
-Start with a fresh destination and a small, keyed workload. Review the [production checklist](PRODUCTION_READINESS.md) before scaling up. Managed failover and long-running recovery still need validation.
+### Try it with disposable databases
 
-For a managed container deployment, the [ECS Fargate template](deploy/aws/worker.yaml) pairs Debezium and the writer in one private task per source. Keep the PostgreSQL journal, connector offsets and MySQL schema history outside the task so a replacement can resume while the source logs are still available. The [deployment guide](deploy/aws/README.md) covers networking, roles and initialization.
+From the repository root on x86-64 Linux with `uv` installed, estimate the cost of the [EC2 sandbox](deploy/sandbox/README.md). This command needs internet access but no credentials and creates no resources.
 
-An [ECS service](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_services.html) can replace a stopped task. A [Lambda invocation](https://docs.aws.amazon.com/lambda/latest/dg/configuration-timeout.html) has a time limit, so running this continuous stream there would require a different handoff and restart design.
+```sh
+scripts/aws-sandbox.sh plan --region us-west-2
+```
 
-We checked the Fargate template offline. Live task replacement, permissions and recovery on Fargate still need validation. The EC2 sandbox used a journal volume on the test host and did not simulate losing that host.
+To run the paid test, follow the [sandbox prerequisites and launch command](deploy/sandbox/README.md#execute-once-after-approval) in an isolated account. The runner creates fresh databases, replicates changes, compares DuckDB reads with the sources and tears down the environment. Keep the manifest and confirm clearance with `verify-clean`.
+
+The [tested configuration](AWS_TEST_RESULTS.md) used one `t3.medium` EC2 host with 20 GiB of encrypted gp3 storage. It ran MySQL (`db.t4g.micro`) and Aurora PostgreSQL (`db.t4g.medium`) **one at a time**. The journal lived on the host. This short test did not cover host loss or establish sustained capacity.
+
+### Run continuously with ECS Fargate
+
+Use one long-lived [ECS service](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_services.html) per source. Debezium follows the source log continuously, so a [time-limited Lambda invocation](https://docs.aws.amazon.com/lambda/latest/dg/configuration-timeout.html) would require a different restart design. We validated the [Fargate template](deploy/aws/worker.yaml) offline. Live replacement, managed failover and long-running recovery remain open [production checks](PRODUCTION_READINESS.md).
+
+| Resource | Starting configuration |
+|---|---|
+| Worker compute | **1 vCPU and 4 GiB per source** shared by capture and writer, each limited to 2 GiB. Running both sources continuously requires two tasks totaling 2 vCPUs and 8 GiB. |
+| PostgreSQL journal | Durable storage outside the tasks, with backups and point-in-time recovery. Keep connector offsets, schema history and journal state separate per source. Size this database in addition to worker compute. |
+| Source databases | MySQL row-based binlogs with full row images, or Aurora PostgreSQL logical replication with a dedicated slot and publication. Retain logs through outages and catch-up. |
+| Storage and catalog | A versioned S3 bucket, Glue database and fresh destination tables with a single writer. |
+| Network and operations | Private subnets with access to both databases and AWS APIs, ECR images, IAM roles, Secrets Manager, CloudWatch and an SNS alert topic. No inbound worker port is required. |
+
+1. **Prepare one source.** Follow the [deployment guide](deploy/aws/README.md#source-and-task-preparation) to build both images, configure TLS and secrets, and map a small, nonempty keyed table to a fresh destination.
+2. **Initialize once.** Create the worker stack with `Desired=0`. Run the writer alone with `initialize`, then `status`. Check the generation and table mapping before setting `Desired=1`.
+3. **Verify the first copy.** Wait for `ice1.snapshot` to report `complete` on every table. Pause test writes, let pending fragments drain and compare ordered keys and values through DuckDB. Repeat after a committed update, a delete and a rollback.
+4. **Test the expected peak.** Replay representative transaction sizes and key distributions. Track oldest pending age, commit time, CPU, memory and retained source logs. After a burst, the queue should drain within your recovery target. Follow the [sizing guide](deploy/aws/README.md#size-the-worker-and-journal) if it keeps growing.
 
 ## The test that drives the design
 
@@ -71,12 +92,6 @@ scripts/cloud-check.sh
 ```
 
 The suite starts disposable MySQL 8.4 and PostgreSQL 17 sources, real Debezium connectors, a PostgreSQL journal and SQL catalog, and a local S3 emulator. DuckDB opens the Iceberg files independently. Look for the final snapshot, update and restart checks for **both** databases.
-
-For a managed trial, [read the AWS sandbox guide](deploy/sandbox/README.md). You can estimate regional costs without credentials or provisioning resources.
-
-```sh
-scripts/aws-sandbox.sh plan --region us-west-2
-```
 
 ## What we measure
 
