@@ -8,11 +8,22 @@ The worker takes an initial copy of a table, then follows the MySQL binlog or Po
 
 > **Experimental.** Start with a fresh destination and a small, keyed workload. We test recovery by killing the writer between commits and checking the resulting tables with DuckDB.
 
+## Tested on AWS
+
+In a [managed test in Oregon](AWS_TEST_RESULTS.md), four clients committed 12 transfers and rolled back four. We measured how long both Iceberg tables took to catch up after the clients finished writing.
+
+| Source | DuckDB comparisons | Checkpoints per table | Catch-up time |
+|---|---:|---:|---:|
+| RDS MySQL 8.4 | 14/14 matched | 39 | 4.45 s |
+| Aurora PostgreSQL 17 | 14/14 matched | 39 | 5.13 s |
+
+We checked the format version in S3 for all four tables. The same burst took about 47 seconds per engine in the previous implementation. This is a small recovery and correctness test. Use your own workload to estimate latency at scale.
+
 ## The test that drives the design
 
-Imagine an application moves one unit from an order to a ledger entry in a single database transaction. Both rows change together. What happens if the replication process dies after publishing `orders` but before publishing `ledger`?
+An application updates `orders` and `ledger` in a single database transaction. What happens if replication dies between the two Iceberg commits?
 
-That is a real test in this repository. We stop the writer at that exact point, query both tables, restart it, then compare the rows against the source. Each table records the source position and a digest of the publication group. On restart, the writer checks the first receipt and finishes the missing commit without applying the transfer twice.
+We stopped the writer at that exact point on both engines. DuckDB saw `orders` at checkpoint 4 and `ledger` at 3. After restart, both reached 4 and matched the source. Each table records the source position and a digest of the publication group. On restart, the writer checks the first receipt and finishes the missing commit without applying the transfer twice.
 
 **A join of the latest snapshots can still see half a transfer.** The [pinned-read helper](cloud/README.md#batched-publication-and-consistent-joins) selects the last complete group across both tables. Use it when the join must balance during recovery.
 

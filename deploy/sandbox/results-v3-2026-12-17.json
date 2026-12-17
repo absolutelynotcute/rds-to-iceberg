@@ -1,0 +1,420 @@
+{
+  "date": "2026-12-17",
+  "reader": "DuckDB",
+  "region": "us-west-2",
+  "format_version": 3,
+  "sources": {
+    "mysql": {
+      "engine": {
+        "Engine": "mysql",
+        "Size": "db.t4g.micro",
+        "Version": "8.4.13"
+      },
+      "checks": [
+        {
+          "phase": "setup",
+          "table": "orders",
+          "source": [
+            1002,
+            "d35373dec4dfea57335599f337c313ddf0b3a4dd03c9f13107a8383cf085992d"
+          ],
+          "actual": [
+            1002,
+            "d35373dec4dfea57335599f337c313ddf0b3a4dd03c9f13107a8383cf085992d"
+          ]
+        },
+        {
+          "phase": "setup",
+          "table": "ledger",
+          "source": [
+            1,
+            "46f7a5fbe5c83c36eb0e2929103b392bac92a95802833e800f136f4ce2aff761"
+          ],
+          "actual": [
+            1,
+            "46f7a5fbe5c83c36eb0e2929103b392bac92a95802833e800f136f4ce2aff761"
+          ]
+        },
+        {
+          "phase": "paused",
+          "table": "orders",
+          "source": [
+            1002,
+            "77fa55f5ce1f339d28aebc28b2f57c05e33ddd9329db51a4d3de5503c613e9e9"
+          ],
+          "actual": [
+            1002,
+            "77fa55f5ce1f339d28aebc28b2f57c05e33ddd9329db51a4d3de5503c613e9e9"
+          ]
+        },
+        {
+          "phase": "paused",
+          "table": "ledger",
+          "source": [
+            1,
+            "46f7a5fbe5c83c36eb0e2929103b392bac92a95802833e800f136f4ce2aff761"
+          ],
+          "actual": [
+            1,
+            "46f7a5fbe5c83c36eb0e2929103b392bac92a95802833e800f136f4ce2aff761"
+          ]
+        },
+        {
+          "phase": "mixed",
+          "table": "orders",
+          "source": [
+            1002,
+            "77fa55f5ce1f339d28aebc28b2f57c05e33ddd9329db51a4d3de5503c613e9e9"
+          ],
+          "actual": [
+            1002,
+            "77fa55f5ce1f339d28aebc28b2f57c05e33ddd9329db51a4d3de5503c613e9e9"
+          ]
+        },
+        {
+          "phase": "mixed",
+          "table": "ledger",
+          "source": [
+            1,
+            "4911192f97cbb132a215f2cb768e8d461d87ae510f6055f8fc06ab3d3f687eb9"
+          ],
+          "actual": [
+            1,
+            "4911192f97cbb132a215f2cb768e8d461d87ae510f6055f8fc06ab3d3f687eb9"
+          ]
+        },
+        {
+          "phase": "offline",
+          "table": "orders",
+          "source": [
+            1003,
+            "891ac7e27c12a5cfcfdbc49b47e935f5a3947e0e6fe6f3b45f28392a16f3719c"
+          ],
+          "actual": [
+            1003,
+            "891ac7e27c12a5cfcfdbc49b47e935f5a3947e0e6fe6f3b45f28392a16f3719c"
+          ]
+        },
+        {
+          "phase": "offline",
+          "table": "ledger",
+          "source": [
+            1,
+            "52fdd99fd0e9ff926fae1f2b7990cd89bd4aa101ad23852282e5631a2f3941b6"
+          ],
+          "actual": [
+            1,
+            "52fdd99fd0e9ff926fae1f2b7990cd89bd4aa101ad23852282e5631a2f3941b6"
+          ]
+        },
+        {
+          "phase": "ddl",
+          "table": "orders",
+          "source": [
+            1003,
+            "ea592a0c0b04106a0bfff3bd2a774c63c00b89983c6c452213b697bd033931fb"
+          ],
+          "actual": [
+            1003,
+            "ea592a0c0b04106a0bfff3bd2a774c63c00b89983c6c452213b697bd033931fb"
+          ]
+        },
+        {
+          "phase": "ddl",
+          "table": "ledger",
+          "source": [
+            1,
+            "bc6c2a03ee18685ef40c20ecaf6e06efdb5ca3c4f0b18f5bf0ea512ceb9fba5e"
+          ],
+          "actual": [
+            1,
+            "bc6c2a03ee18685ef40c20ecaf6e06efdb5ca3c4f0b18f5bf0ea512ceb9fba5e"
+          ]
+        },
+        {
+          "phase": "edges",
+          "table": "orders",
+          "source": [
+            1003,
+            "09c7d044d6a30b5ad60edce578746fc60dbae8f4942892de8c211622df4c5a73"
+          ],
+          "actual": [
+            1003,
+            "09c7d044d6a30b5ad60edce578746fc60dbae8f4942892de8c211622df4c5a73"
+          ]
+        },
+        {
+          "phase": "edges",
+          "table": "ledger",
+          "source": [
+            1,
+            "56d6fdd0a68618e178a6770ae3fdc5f0a7b1f893c955bf8a4ac540943d6c385b"
+          ],
+          "actual": [
+            1,
+            "56d6fdd0a68618e178a6770ae3fdc5f0a7b1f893c955bf8a4ac540943d6c385b"
+          ]
+        },
+        {
+          "phase": "contention",
+          "table": "orders",
+          "source": [
+            1003,
+            "79fe342c1a3befebf15973a4e506daa1679d56167da8673e2e6707cb6380b103"
+          ],
+          "actual": [
+            1003,
+            "79fe342c1a3befebf15973a4e506daa1679d56167da8673e2e6707cb6380b103"
+          ]
+        },
+        {
+          "phase": "contention",
+          "table": "ledger",
+          "source": [
+            1,
+            "a9cf9b6512410315550c9cb73797d4979d2925070c31d9c29d0e7aa2738cb948"
+          ],
+          "actual": [
+            1,
+            "a9cf9b6512410315550c9cb73797d4979d2925070c31d9c29d0e7aa2738cb948"
+          ]
+        }
+      ],
+      "phases_seconds": {
+        "setup": 34.37,
+        "mixed": 13.03,
+        "offline": 46.56,
+        "ddl": 52.15
+      },
+      "contention": {
+        "sessions": 4,
+        "committed": 12,
+        "rolled_back": 4,
+        "write_seconds": 0.22,
+        "drain_seconds": 4.448
+      },
+      "receipts": 39,
+      "invalid_retries_rejected": 4,
+      "edges": [
+        "rollback_and_limits",
+        "same_row",
+        "reuse_in_tx",
+        "transient",
+        "savepoint",
+        "bulk",
+        "move_key",
+        "cleanup"
+      ],
+      "interrupted": {
+        "orders": 4,
+        "ledger": 3
+      }
+    },
+    "aurora": {
+      "engine": {
+        "Engine": "aurora-postgresql",
+        "Size": "db.t4g.medium",
+        "Version": "17.11"
+      },
+      "checks": [
+        {
+          "phase": "setup",
+          "table": "orders",
+          "source": [
+            1002,
+            "d35373dec4dfea57335599f337c313ddf0b3a4dd03c9f13107a8383cf085992d"
+          ],
+          "actual": [
+            1002,
+            "d35373dec4dfea57335599f337c313ddf0b3a4dd03c9f13107a8383cf085992d"
+          ]
+        },
+        {
+          "phase": "setup",
+          "table": "ledger",
+          "source": [
+            1,
+            "46f7a5fbe5c83c36eb0e2929103b392bac92a95802833e800f136f4ce2aff761"
+          ],
+          "actual": [
+            1,
+            "46f7a5fbe5c83c36eb0e2929103b392bac92a95802833e800f136f4ce2aff761"
+          ]
+        },
+        {
+          "phase": "paused",
+          "table": "orders",
+          "source": [
+            1002,
+            "77fa55f5ce1f339d28aebc28b2f57c05e33ddd9329db51a4d3de5503c613e9e9"
+          ],
+          "actual": [
+            1002,
+            "77fa55f5ce1f339d28aebc28b2f57c05e33ddd9329db51a4d3de5503c613e9e9"
+          ]
+        },
+        {
+          "phase": "paused",
+          "table": "ledger",
+          "source": [
+            1,
+            "46f7a5fbe5c83c36eb0e2929103b392bac92a95802833e800f136f4ce2aff761"
+          ],
+          "actual": [
+            1,
+            "46f7a5fbe5c83c36eb0e2929103b392bac92a95802833e800f136f4ce2aff761"
+          ]
+        },
+        {
+          "phase": "mixed",
+          "table": "orders",
+          "source": [
+            1002,
+            "77fa55f5ce1f339d28aebc28b2f57c05e33ddd9329db51a4d3de5503c613e9e9"
+          ],
+          "actual": [
+            1002,
+            "77fa55f5ce1f339d28aebc28b2f57c05e33ddd9329db51a4d3de5503c613e9e9"
+          ]
+        },
+        {
+          "phase": "mixed",
+          "table": "ledger",
+          "source": [
+            1,
+            "4911192f97cbb132a215f2cb768e8d461d87ae510f6055f8fc06ab3d3f687eb9"
+          ],
+          "actual": [
+            1,
+            "4911192f97cbb132a215f2cb768e8d461d87ae510f6055f8fc06ab3d3f687eb9"
+          ]
+        },
+        {
+          "phase": "offline",
+          "table": "orders",
+          "source": [
+            1003,
+            "891ac7e27c12a5cfcfdbc49b47e935f5a3947e0e6fe6f3b45f28392a16f3719c"
+          ],
+          "actual": [
+            1003,
+            "891ac7e27c12a5cfcfdbc49b47e935f5a3947e0e6fe6f3b45f28392a16f3719c"
+          ]
+        },
+        {
+          "phase": "offline",
+          "table": "ledger",
+          "source": [
+            1,
+            "52fdd99fd0e9ff926fae1f2b7990cd89bd4aa101ad23852282e5631a2f3941b6"
+          ],
+          "actual": [
+            1,
+            "52fdd99fd0e9ff926fae1f2b7990cd89bd4aa101ad23852282e5631a2f3941b6"
+          ]
+        },
+        {
+          "phase": "ddl",
+          "table": "orders",
+          "source": [
+            1003,
+            "ea592a0c0b04106a0bfff3bd2a774c63c00b89983c6c452213b697bd033931fb"
+          ],
+          "actual": [
+            1003,
+            "ea592a0c0b04106a0bfff3bd2a774c63c00b89983c6c452213b697bd033931fb"
+          ]
+        },
+        {
+          "phase": "ddl",
+          "table": "ledger",
+          "source": [
+            1,
+            "bc6c2a03ee18685ef40c20ecaf6e06efdb5ca3c4f0b18f5bf0ea512ceb9fba5e"
+          ],
+          "actual": [
+            1,
+            "bc6c2a03ee18685ef40c20ecaf6e06efdb5ca3c4f0b18f5bf0ea512ceb9fba5e"
+          ]
+        },
+        {
+          "phase": "edges",
+          "table": "orders",
+          "source": [
+            1003,
+            "09c7d044d6a30b5ad60edce578746fc60dbae8f4942892de8c211622df4c5a73"
+          ],
+          "actual": [
+            1003,
+            "09c7d044d6a30b5ad60edce578746fc60dbae8f4942892de8c211622df4c5a73"
+          ]
+        },
+        {
+          "phase": "edges",
+          "table": "ledger",
+          "source": [
+            1,
+            "56d6fdd0a68618e178a6770ae3fdc5f0a7b1f893c955bf8a4ac540943d6c385b"
+          ],
+          "actual": [
+            1,
+            "56d6fdd0a68618e178a6770ae3fdc5f0a7b1f893c955bf8a4ac540943d6c385b"
+          ]
+        },
+        {
+          "phase": "contention",
+          "table": "orders",
+          "source": [
+            1003,
+            "79fe342c1a3befebf15973a4e506daa1679d56167da8673e2e6707cb6380b103"
+          ],
+          "actual": [
+            1003,
+            "79fe342c1a3befebf15973a4e506daa1679d56167da8673e2e6707cb6380b103"
+          ]
+        },
+        {
+          "phase": "contention",
+          "table": "ledger",
+          "source": [
+            1,
+            "a9cf9b6512410315550c9cb73797d4979d2925070c31d9c29d0e7aa2738cb948"
+          ],
+          "actual": [
+            1,
+            "a9cf9b6512410315550c9cb73797d4979d2925070c31d9c29d0e7aa2738cb948"
+          ]
+        }
+      ],
+      "phases_seconds": {
+        "setup": 34.35,
+        "mixed": 13.04,
+        "offline": 46.58,
+        "ddl": 52.43
+      },
+      "contention": {
+        "sessions": 4,
+        "committed": 12,
+        "rolled_back": 4,
+        "write_seconds": 0.147,
+        "drain_seconds": 5.125
+      },
+      "receipts": 39,
+      "invalid_retries_rejected": 4,
+      "edges": [
+        "rollback_and_limits",
+        "same_row",
+        "reuse_in_tx",
+        "transient",
+        "savepoint",
+        "bulk",
+        "move_key",
+        "cleanup"
+      ],
+      "interrupted": {
+        "orders": 4,
+        "ledger": 3
+      }
+    }
+  }
+}

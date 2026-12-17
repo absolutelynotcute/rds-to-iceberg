@@ -1,6 +1,47 @@
 # AWS integration results
 
-## 17 December 2026 • concurrent writers and journal recovery
+## 17 December 2026 · Native Iceberg v3 publication
+
+**Passed and cleaned up.** The run took 53 minutes 45 seconds. The
+controller verified teardown at 04:27:08 UTC. A second inventory at
+04:27:22 UTC found zero residual resources. The planning estimate was
+USD 2.802 against a USD 5 budget. Actual charges remain unverified.
+
+We ran Debezium Embedded Engine, a PostgreSQL journal and the Rust writer
+against private managed sources in us-west-2. DuckDB followed Glue pointers
+to S3. All four final metadata files declared format version 3. Each
+`orders` table contained 39 snapshots and each `ledger` table contained 37.
+Unchanged tables can reuse a snapshot while advancing their receipt.
+
+| Observation | RDS MySQL 8.4.13 | Aurora PostgreSQL 17.11 |
+|---|---:|---:|
+| Instance | db.t4g.micro | db.t4g.medium |
+| Source and DuckDB comparisons matched | 14/14 | 14/14 |
+| Publication receipts per table | 39 | 39 |
+| Invalid retries rejected | 4 | 4 |
+| Restart after observing the partial commit | 13.03 s | 13.04 s |
+| Journal stop, offline changes and recovery | 46.56 s | 46.58 s |
+| Four clients, 12 commits and four rollbacks | 0.220 s | 0.147 s |
+| Additional time for both tables to catch up | 4.448 s | 5.125 s |
+
+[Source and reader digests](deploy/sandbox/results-v3-2026-12-17.json)
+matched at seven checkpoints per source across two tables. The eight
+intermediate edge cases also agreed across both engines. The storage
+probe checked duplicate replay and rejected a stale Glue update. The
+deliberate interruption exposed checkpoint 4 for orders and 3 for ledger
+on each engine. After replay, both tables reached 4. Direct joins of
+the latest tables can observe a partial transaction.
+
+Compared with the previous run below, burst catch-up was about 10.5×
+faster on MySQL and 9.1× faster on Aurora. Recovery after the forced
+interruption took longer on both engines. This was one short burst per
+engine, with one transaction per publication. The measurements include
+polling and network delays. Multiple implementation details changed, so
+the difference cannot be attributed to the file format alone. Metadata
+preparation now precedes both commits. Those timestamps cannot measure
+the visible gap between catalog updates.
+
+## Earlier implementation · 17 December 2026
 
 The controller completed in 57 minutes 31 seconds. Both the controller
 and an independent inventory check confirmed zero residual resources.

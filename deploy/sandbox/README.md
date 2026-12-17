@@ -1,7 +1,7 @@
 # Short-lived AWS integration test
 
 This runner is for an explicitly approved, isolated commercial AWS account.
-It has passed offline tests only. Never point it at existing databases.
+See the [managed results](../../AWS_TEST_RESULTS.md). Never point it at existing databases.
 It creates named IAM roles and runs SSM commands on a newly created host.
 A managed sandbox run remains unverified until its manifest records both
 source passes, test_pass and verified_clean.

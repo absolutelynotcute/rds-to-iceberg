@@ -1,14 +1,13 @@
 # Production approval withheld
 
-## GOAL2 sandbox validation, 2026-12-17
+## Managed Iceberg v3 validation, 17 December 2026
 
-[The managed sandbox](AWS_TEST_RESULTS.md) exercised RDS MySQL and Aurora
-PostgreSQL, S3, Glue conditional commits and DuckDB reconciliation. A
-separate Athena probe passed. Extended-run cleanup was verified. Actual billing remains open.
-The four-client burst took roughly 47 seconds to drain on each engine.
-Table commits are independent. Recovery left multi-second gaps between
-table updates. Consumer workloads requiring atomic cross-table visibility
-need a separate publication boundary.
+The [AWS test](AWS_TEST_RESULTS.md) matched all 28 independent DuckDB
+comparisons on RDS MySQL and Aurora PostgreSQL. A four-client burst
+drained in 4.448 s and 5.125 s respectively. Both sources exposed a
+partial group when the writer stopped between commits. Use pinned reads
+for consistent joins. The live test used DuckDB. The earlier Athena probe
+does not establish Athena compatibility with these v3 tables.
 
 ## AWS-first worker, 2026-12-16
 
@@ -85,8 +84,7 @@ These short runs leave long-term memory and storage growth unresolved.
 
 ## Rust Iceberg v3 and direct JDBC intake, 17 December 2026
 
-These results supersede the local writer measurements above. The AWS
-results still describe the earlier implementation.
+These results supersede the local writer measurements above. The managed v3 results at the top supersede earlier AWS observations.
 
 - Rust builds the v3 snapshots for both the CLI and cloud worker. The
   packaged publisher uses Python for journal transport and table
@@ -107,8 +105,8 @@ results still describe the earlier implementation.
 - DuckDB and PyIceberg read Rust v3 tables independently. Physical lineage
   checks covered compaction, retained rows, updates and key reuse.
 
-Before approval, verify Glue conditional updates and the intended readers
-on actual v3 tables. Measure storage requests and costs as file counts grow.
+The managed run above covered Glue conditional updates and DuckDB.
+Verify any additional readers against actual v3 tables. Measure storage requests and costs as file counts grow.
 The service visits each live manifest to prune files. Test memory, latency
 and sustained throughput before scaling beyond the bounded small-table workload.
 
