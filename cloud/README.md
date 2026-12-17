@@ -1,4 +1,4 @@
-# ice1 cloud worker — experimental
+# RDS to Iceberg · Cloud worker
 
 Run `scripts/cloud-check.sh` from the project root on Linux with Docker,
 Rust, JDK 25, curl, sha256sum, tar and uv. The script downloads the pinned
@@ -167,7 +167,7 @@ It never removes physical objects. Use isolated data for all tests.
 
 ## Offline storage cleanup
 
-Use this only for an exclusive ice1 table prefix with versioned objects.
+Use this only for a table prefix used exclusively by this worker with versioned objects.
 Stop capture, publication, maintenance and readers. Complete any interrupted
 group first. Verify a restorable backup and confirm that no external table,
 reader, restore point or archive depends on files outside the retained

@@ -2,7 +2,7 @@
 
 **Replicate Amazon RDS for MySQL and Amazon Aurora PostgreSQL into Apache Iceberg v3 tables on S3, registered in AWS Glue.**
 
-The `ice1` worker takes an initial copy of a table, then follows the MySQL binlog or PostgreSQL write-ahead log. Inserts, updates and deletes become queryable table state. Debezium captures the changes. Rust writes Iceberg. You can run the whole pipeline on a laptop without an AWS account, Kafka cluster or Spark job.
+The worker takes an initial copy of a table, then follows the MySQL binlog or PostgreSQL write-ahead log. Inserts, updates and deletes become queryable table state. Debezium captures the changes. Rust writes Iceberg. You can run the whole pipeline on a laptop without an AWS account, Kafka cluster or Spark job.
 
 [Run locally](#run-the-pipeline-locally) · [Explore the architecture](cloud/README.md) · [AWS test results](AWS_TEST_RESULTS.md) · [Production checklist](PRODUCTION_READINESS.md)
 
@@ -12,7 +12,7 @@ The `ice1` worker takes an initial copy of a table, then follows the MySQL binlo
 
 Imagine an application moves one unit from an order to a ledger entry in a single database transaction. Both rows change together. What happens if the replication process dies after publishing `orders` but before publishing `ledger`?
 
-That is a real test in this repository. We stop the writer at that exact point, query both tables, restart it, then compare the rows against the source. Each table records the source position and a digest of the publication group. On restart, ice1 checks the first receipt and finishes the missing commit without applying the transfer twice.
+That is a real test in this repository. We stop the writer at that exact point, query both tables, restart it, then compare the rows against the source. Each table records the source position and a digest of the publication group. On restart, the writer checks the first receipt and finishes the missing commit without applying the transfer twice.
 
 **A join of the latest snapshots can still see half a transfer.** The [pinned-read helper](cloud/README.md#batched-publication-and-consistent-joins) selects the last complete group across both tables. Use it when the join must balance during recovery.
 

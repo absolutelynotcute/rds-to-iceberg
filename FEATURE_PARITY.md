@@ -1,6 +1,6 @@
 # Local feature comparison
 
-Initial inventory of [upstream at 35f66b1](https://github.com/memiiso/debezium-server-iceberg/tree/35f66b10ce6e084ab93a6f1eeb4355418d6dad73). The full source, tests, examples and documentation audit remains open. Local tests establish ice1 behavior only. No upstream differential suite has run.
+Initial inventory of [upstream at 35f66b1](https://github.com/memiiso/debezium-server-iceberg/tree/35f66b10ce6e084ab93a6f1eeb4355418d6dad73). The full source, tests, examples and documentation audit remains open. Local tests cover this implementation only. No upstream differential suite has run.
 
 | Upstream area | Local implementation and evidence | Gap |
 |---|---|---|
@@ -16,7 +16,7 @@ Initial inventory of [upstream at 35f66b1](https://github.com/memiiso/debezium-s
 
 ## Configuration differences from IcebergConfig
 
-- `upsert-keep-deletes` defaults to true upstream. ice1 keeps hard deletes by default and supports per-rule `keep_deletes` for keyed tables with complete images. DuckDB checks retained delete rows, moves and reuse in tests/interop.py.
+- `upsert-keep-deletes` defaults to true upstream. The local writer keeps hard deletes by default and supports per-rule `keep_deletes` for keyed tables with complete images. DuckDB checks retained delete rows, moves and reuse in tests/interop.py.
 - `upsert-op-field`, `upsert-dedup-column` and `deduplicator` are not interchangeable with the fixed envelope op and arrival order used here.
 - Exact source tuples and per-rule projections replace destination regular expressions, case conversion, prefixes and configurable namespaces. The local namespace is cdc.
 - `allow-field-addition` is effectively always enabled for compatible inferred fields. Source required flags, Connect defaults, identifier field annotations, nested variants, geometry CRS and SRID policy are unsupported.
