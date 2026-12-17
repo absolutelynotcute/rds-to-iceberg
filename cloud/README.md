@@ -401,7 +401,7 @@ groups alone while adding about 5% more objects. Neither rate met the target
 or demonstrated sustained capacity. A separate 800-transaction crash test
 with a 128 cap verified replay, the pinned frontier and both final tables.
 
-### Longer release trace: scheduled versus actual intake
+### Longer release trace: before the intake fix
 
 From `cloud` with the release binary selected as above, run
 `.venv/bin/python scale_check.py --no-fault --seconds 90 --rate 300 --batch-limit 128`.
@@ -420,7 +420,31 @@ Writer RSS samples were 132 MiB at 15 s, 152 MiB at 90 s and 165 MiB at
 completion (184 MiB peak). Sampled per-group metadata grew from 73,792 to
 231,208 bytes; cumulative metadata matched the object inventory at
 160,553,250 bytes. The journal drained and DuckDB matched all 1,010,000 rows.
-These samples do not establish a long-term memory bound or explain the intake slowdown.
+These samples do not establish a long-term memory bound.
+
+### Journal profile and follow-up release trace
+
+From `cloud`, run `.venv/bin/python intake_profile.py` with the disposable
+PostgreSQL fixture. It seeds history in batches, runs ANALYZE, times 320
+single-transaction receives per depth, and advances a simulated consumer
+every 32 transactions. No Iceberg publication is involved. One extra call
+per depth is rolled back after collecting nested `auto_explain` plans.
+Use `.venv/bin/python backlog_check.py` to test the cap, replay and sequence gaps.
+
+At 27,000 prior transactions the old inbox guard filtered 109,284 rows in a
+sequential scan. The new guard probes the latest sequence for this generation
+and still checks the exact pending count when sequence gaps could matter.
+The local plan used a backward index scan. Median receive time fell from
+5.955 to 0.170 ms. Existing databases need the updated `ice1_ingest_v1`
+definition from `cloud/intake.sql`; changing the worker alone does not replace it.
+
+Repeating the 90-second command above after the change submitted 27,000
+transactions in 90.02 s and acknowledged them in 90.20 s (299.32 tx/s).
+All six interval rates were between 298 and 302 tx/s. The journal drained,
+DuckDB matched all 1,010,000 rows, and metadata inventory matched 83,903,771
+bytes over 729 groups. Writer peak RSS was 172 MiB. At the restored input
+rate p95 was 285.6 ms; 3,312 transactions exceeded 250 ms. This is a local
+PostgreSQL/Moto run, not a long-duration or live AWS qualification.
 
 ## Measuring write amplification
 

@@ -77,8 +77,11 @@ BEGIN
         INSERT INTO ice1_fragments(generation,identity,body) VALUES(g,ident,e);
         added := added+1;
     END LOOP;
-    IF added>0 AND EXISTS (SELECT FROM ice1_fragments WHERE generation=g AND seq>frontier+20000) THEN
-        IF EXISTS (SELECT FROM ice1_fragments WHERE generation=g AND seq>frontier OFFSET 20000) THEN
+    -- Probe the tail of (generation,seq). A generic EXISTS plan can otherwise
+    -- scan the entire published history to prove the inbox is below capacity.
+    IF added>0 AND (SELECT max(seq) FROM ice1_fragments WHERE generation=g)>frontier+20000 THEN
+        -- Sequence gaps and other generations make the span only an upper bound.
+        IF EXISTS (SELECT FROM ice1_fragments WHERE generation=g AND seq>frontier ORDER BY seq OFFSET 20000) THEN
             RAISE EXCEPTION 'inbox full' USING ERRCODE='P5001';
         END IF;
     END IF;

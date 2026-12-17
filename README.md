@@ -91,6 +91,8 @@ Run one long-lived [ECS Fargate service](deploy/aws/worker.yaml) per source data
 3. **Verify initial snapshot & CDC.** Wait for `ice1.snapshot` to report `complete` on all tables, then compare ordered keys and values in DuckDB after an update, delete, and rollback.
 4. **Load-test peak bursts.** Monitor `OldestPending`, `Pending`, `CommitTime`, and `RetainedWAL` CloudWatch alarms; tune `ICE1_BATCH_TRANSACTIONS` (1–128) and journal sizing per the [sizing guide](deploy/aws/README.md#size-the-worker-and-journal).
 
+**Upgrading an existing journal:** Apply the updated `ice1_ingest_v1` function definition from [cloud/intake.sql](cloud/intake.sql) to the journal database. Updating the worker image alone does not install the fix for intake slowing as published history grows. Do not reinitialize the generation.
+
 > Note: The Fargate CloudFormation templates are validated with `cfn-lint` offline; live task replacement, managed failover, and long-running production soak tests remain tracked in the [production checklist](PRODUCTION_READINESS.md).
 
 ---
@@ -144,6 +146,10 @@ Four concurrent clients committed 12 two-table transfers and rolled back 4 on pr
 *(Down from ~47 s per engine in the earlier prototype. This is a small correctness and recovery workload; benchmark with your own schema and burst shape before sizing.)*
 
 ### Engineering benchmarks & regression suites
+
+**Local journal-to-Iceberg benchmark.** With 300 transactions/s scheduled for 90 seconds, the release writer acknowledged **27,000 two-table transactions in 90.20 seconds** (299.32 tx/s including drain). DuckDB verified all 1,010,000 rows across two 24-column tables. Intake-to-acknowledgement p95 was **285.6 ms**, above the 250 ms target.
+
+This test used synthetic journal input, PostgreSQL, a SQL catalog and Moto S3. It excludes Debezium capture and does not establish AWS capacity. See the [workload and results](cloud/README.md#journal-profile-and-follow-up-release-trace) and [adaptive batching settings](cloud/README.md#batched-publication-and-consistent-joins).
 
 | Capability | Measured Evidence |
 |---|---|
