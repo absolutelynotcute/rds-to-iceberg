@@ -1,6 +1,6 @@
 # RDS to Iceberg
 
-**Direct CDC replication from Amazon RDS for MySQL and Amazon Aurora PostgreSQL into Apache Iceberg v3 tables on Amazon S3, registered in AWS Glue — with no Kafka and no Spark.**
+**Direct CDC replication from Amazon RDS for MySQL and Amazon Aurora PostgreSQL into Apache Iceberg v3 tables on Amazon S3, registered in AWS Glue — built for fast, zero-ETL consumption by DuckDB, Amazon Athena, and DuckDB-based clients, with no Kafka and no Spark.**
 
 Debezium Embedded Engine captures the initial snapshot and follows the MySQL binlog or PostgreSQL logical replication stream into a durable PostgreSQL journal. A native Rust writer (`ice1-v3`) validates complete source transactions, preserves Iceberg v3 row lineage, writes copy-on-write Parquet files and Avro manifests directly to S3, and publishes conditional catalog pointers to AWS Glue.
 
@@ -13,7 +13,7 @@ Debezium Embedded Engine captures the initial snapshot and follows the MySQL bin
 - **No Kafka, no Spark, no JVM query engine.** Run two small containers per source (Debezium capture + Rust Iceberg writer) close to your database.
 - **Native Apache Iceberg v3 with row lineage.** Preserves `_row_id` across updates, assigns fresh IDs on key reuse, tracks `_last_updated_sequence_number`, and supports multi-file manifests with key-range pruning and compaction.
 - **Transactional, crash-safe publication.** Every multi-table transaction is validated end-to-end before the first S3 upload. Interrupted commits resume deterministically without duplicating or losing changes, and conditional Glue/SQL updates fence stale writers.
-- **Independent verification.** Every test suite opens the resulting Iceberg metadata and Parquet files directly with **DuckDB** and **PyIceberg**, never trusting the writer’s own read path.
+- **Built for DuckDB, Athena, and DuckDB clients.** Writes clean copy-on-write ZSTD Parquet files with Iceberg v3 metadata and Glue table pointers, so DuckDB, Amazon Athena, and embedded/BI DuckDB clients read current table state directly without merge-on-read overhead. Every test suite independently verifies output with **DuckDB** and **PyIceberg**.
 
 > **Verified status:** [28/28 source-to-Iceberg DuckDB comparisons matched on AWS](AWS_TEST_RESULTS.md) · [1,000/1,000 local writer crash recoveries passed per engine](PRODUCTION_READINESS.md)
 
@@ -119,7 +119,14 @@ orders = scans["orders"].to_arrow()
 ledger = scans["ledger"].to_arrow()
 ```
 
-For DuckDB, pass each table’s `metadata_location` and `scans[name].snapshot_id` to `iceberg_scan(?, snapshot_from_id = ?)`.
+For **DuckDB** and DuckDB-based clients, query each table directly at its pinned snapshot (or read the latest Glue table pointer from **Amazon Athena**):
+
+```sql
+SELECT o.id, o.amount, l.amount AS ledger_amount
+FROM iceberg_scan($orders_metadata, snapshot_from_id = $orders_snapshot_id) o
+JOIN iceberg_scan($ledger_metadata, snapshot_from_id = $ledger_snapshot_id) l
+  ON o.id = l.id;
+```
 
 ---
 
