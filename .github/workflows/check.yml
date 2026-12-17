@@ -19,7 +19,7 @@ jobs:
           python3 tests/backup.py
       - run: |
           python3 -m pip install uv
-          uv run --with duckdb==1.5.5 python -c "import duckdb; duckdb.execute('INSTALL iceberg')"
+          uv run --with duckdb==1.5.5 python -c "import duckdb; duckdb.execute('INSTALL avro; INSTALL httpfs; INSTALL iceberg')"
           python3 tests/guard_launch.py
           uv run tests/handoff.py
           uv run tests/source_positions.py

@@ -285,7 +285,7 @@ cargo test --locked && cargo build --locked && python3 tests/log_output.py && py
 After the locked build, run `tests/interop.py` with `uv` and Python 3.11 or newer. The reader dependencies are test-only. On a connected development host, install the matching DuckDB extension once and populate the Python package cache:
 
 ```sh
-uv run --no-project --isolated --with duckdb==1.5.5 python3 -c 'import duckdb; duckdb.execute("INSTALL iceberg")'
+uv run --no-project --isolated --with duckdb==1.5.5 python3 -c 'import duckdb; duckdb.execute("INSTALL avro; INSTALL httpfs; INSTALL iceberg")'
 uv run tests/interop.py
 # Repeat with cached packages and the installed extension:
 uv run --offline tests/interop.py

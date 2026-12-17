@@ -12,7 +12,7 @@ if [ ! -f "$archive" ]; then
 fi
 unset PYTHONOPTIMIZE
 (cd .. && cargo build --locked --bin ice1-v3)
-uv run --frozen python -c 'import duckdb; duckdb.execute("INSTALL iceberg; INSTALL httpfs")'
+uv run --frozen python -c 'import duckdb; duckdb.execute("INSTALL avro; INSTALL httpfs; INSTALL iceberg")'
 uv run --frozen python check.py
 uv run --frozen python service_check.py
 uv run --frozen python batch_check.py
