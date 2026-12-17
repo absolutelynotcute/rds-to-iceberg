@@ -2,7 +2,9 @@
 
 **Replicate Amazon RDS for MySQL and Amazon Aurora PostgreSQL into Apache Iceberg v3 tables on S3, registered in AWS Glue.**
 
-The worker takes an initial copy of a table, then follows the MySQL binlog or PostgreSQL write-ahead log. Inserts, updates and deletes become queryable table state. Debezium captures the changes. Rust writes Iceberg. You can run the whole pipeline on a laptop without an AWS account, Kafka cluster or Spark job.
+The worker takes an initial copy of a table, then follows the MySQL binlog or PostgreSQL write-ahead log. Inserts, updates and deletes become queryable table state. Debezium captures the changes. Rust writes Iceberg.
+
+**On AWS**, run capture and publication as long-lived containers close to your databases. We [tested this on EC2](AWS_TEST_RESULTS.md) with private RDS and Aurora sources, S3 and Glue. **On a laptop**, run the same capture and write path with local databases, an S3 emulator and a SQL catalog. Neither setup needs Kafka or Spark. Local runs need no AWS account.
 
 [Run locally](#run-the-pipeline-locally) · [Explore the architecture](cloud/README.md) · [AWS test results](AWS_TEST_RESULTS.md) · [Production checklist](PRODUCTION_READINESS.md)
 
@@ -18,6 +20,14 @@ In a [managed test in Oregon](AWS_TEST_RESULTS.md), four clients committed 12 tr
 | Aurora PostgreSQL 17 | 14/14 matched | 39 | 5.13 s |
 
 We checked the format version in S3 for all four tables. The same burst took about 47 seconds per engine in the previous implementation. This is a small recovery and correctness test. Use your own workload to estimate latency at scale.
+
+## Running continuously on AWS
+
+For a managed container deployment, the [ECS Fargate template](deploy/aws/worker.yaml) pairs Debezium and the writer in one private task per source. Keep the PostgreSQL journal, connector offsets and MySQL schema history outside the task so a replacement can resume while the source logs are still available. The [deployment guide](deploy/aws/README.md) covers networking, roles and initialization.
+
+An [ECS service](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_services.html) can replace a stopped task. A [Lambda invocation](https://docs.aws.amazon.com/lambda/latest/dg/configuration-timeout.html) has a time limit, so running this continuous stream there would require a different handoff and restart design.
+
+We checked the Fargate template offline. Live task replacement, permissions and recovery on Fargate still need validation. The EC2 sandbox used a journal volume on the test host and did not simulate losing that host.
 
 ## The test that drives the design
 

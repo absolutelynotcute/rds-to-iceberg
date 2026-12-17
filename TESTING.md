@@ -1,5 +1,51 @@
 # Local integration tests
 
+## Iceberg v3 correctness, recovery and load
+
+On a Linux Docker host, run `scripts/cloud-check.sh` first to prepare the
+environment and DuckDB extensions. Build the embedded capture image and
+release writer once. Run each pair separately using Bash.
+
+```bash
+set -eu
+docker build -t ice1-capture:embedded deploy/capture
+cargo build --release --locked --bin ice1-v3
+export ICE1_V3_BIN="$PWD/target/release/ice1-v3"
+results=$(mktemp -d)
+run_pair() {
+  local label=$1 engine
+  shift
+  for engine in mysql postgresql; do
+    cloud/.venv/bin/python -u cloud/qualify.py "$engine" "$@" > "$results/$label-$engine.jsonl"
+  done
+  cloud/.venv/bin/python cloud/qualification_report.py "$results/$label-"{mysql,postgresql}.jsonl
+}
+run_pair recovery --cycles 1000 --faults
+run_pair load --cycles 600 --width 500
+cloud/.venv/bin/python cloud/qualification_report.py --rate "$results/load-"{mysql,postgresql}.jsonl
+run_pair soak --seconds 86400 --interval 30
+```
+
+Each engine gets its own disposable databases and local object store.
+The commands run sequentially, so the two 24-hour tests take two days.
+The default seed covers all three crash points in the first three cycles.
+The harness kills the Rust process during upload, after the first table
+commit or after both commits before acknowledgement. It reloads durable
+state and checks which tables advanced before resuming.
+
+Every transaction includes a separate rollback, updates on two tables,
+a primary key change and a delete followed by key reuse. A seeded model
+predicts every row independently. After each checkpoint, both the source
+and DuckDB's pinned Iceberg reads must match that model. Each table has
+501 live integer rows. Every 25 cycles the test expires old metadata.
+This exercises repeated updates to a small working set. It does not
+measure a large snapshot, AWS latency or full host recovery.
+
+The rate check requires at least 1,000 captured changes per second and
+p95 below five seconds on each engine. Throughput includes mutations and
+validation. Latency runs from source commit return through verification.
+The paced soak checks continuity separately. Only compare completed logs.
+
 Run from the repository root as an unprivileged user. Build with `cargo build --locked` and install DuckDB's Iceberg extension as described in README.md. The Python scripts use assertions, so keep Python optimization off.
 
 ## WAL and binlog
